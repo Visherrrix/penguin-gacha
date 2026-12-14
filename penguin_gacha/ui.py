@@ -5,6 +5,7 @@ from __future__ import annotations
 import random
 import time
 import tkinter as tk
+from tkinter import messagebox
 
 from .gacha import (
     RARITY_REACTIONS,
@@ -12,6 +13,11 @@ from .gacha import (
     FishSpecies,
     Gacha,
     Rarity,
+)
+from .storage import (
+    SAVE_ERROR_MESSAGE,
+    AutoSaver,
+    SaveStore,
 )
 
 WINDOW_W = 800
@@ -83,9 +89,16 @@ class GachaApp:
 
     def __init__(self, root: tk.Tk, *, gacha: Gacha | None = None,
                  animate: bool = True, animation_ms: int = 600,
-                 frame_ms: int = 33) -> None:
+                 frame_ms: int = 33, store: SaveStore | None = None,
+                 autosave_interval_ms: int = 3000) -> None:
         self.root = root
+        self.store = store if store is not None else SaveStore()
         self.gacha = gacha if gacha is not None else Gacha(rng=random.Random())
+        load_result = self.store.load()
+        if load_result.state is not None:
+            self.gacha.restore(load_result.state)
+        self._startup_warning = load_result.warning
+
         self._animate = animate
         self._animation_ms = animation_ms
         self._frame_ms = max(1, frame_ms)
@@ -96,12 +109,29 @@ class GachaApp:
         self._fish_tag = "dropped_fish"
         self._speech_tag = "speech"
 
+        self._autosaver = AutoSaver(
+            self._save_now,
+            schedule=lambda delay_ms, callback: self.root.after(delay_ms, callback),
+            cancel=lambda token: self.root.after_cancel(token),
+            interval=autosave_interval_ms / 1000.0,
+            on_error=self._on_save_error,
+        )
+
         self._build_window()
         self._draw_scene()
         self._build_panel()
         self._build_button()
-        self._show_empty_result()
         self._render_collection()
+        if self.gacha.last_species is not None:
+            self._restore_last_result(self.gacha.last_species)
+        else:
+            self._show_empty_result()
+
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+        if self._startup_warning:
+            messagebox.showwarning(
+                "Сохранение", self._startup_warning, parent=self.root,
+            )
 
     # -- сборка окна -----------------------------------------------------
     def _build_window(self) -> None:
@@ -239,6 +269,36 @@ class GachaApp:
         self.canvas.itemconfigure("result_name", text="Пока пусто")
         self.canvas.itemconfigure("result_meta", text="Нажми «Крутить гачу»")
 
+    def _show_result_text(self, species: FishSpecies) -> None:
+        chance = self.gacha.pool.chance_text(species)
+        self.canvas.itemconfigure("result_name", text=species.name)
+        self.canvas.itemconfigure(
+            "result_meta",
+            text=f"{RARITY_TITLES[species.rarity]} · {chance}",
+        )
+
+    def _restore_last_result(self, species: FishSpecies) -> None:
+        self._fish_y = float(FISH_END_Y)
+        self._draw_fish(species, y=FISH_END_Y)
+        self._show_result_text(species)
+        self._show_reaction(RARITY_REACTIONS[species.rarity])
+        self._set_button_enabled(True)
+
+    def _save_now(self) -> None:
+        self.store.save(self.gacha.snapshot())
+
+    def _on_save_error(self) -> None:
+        messagebox.showwarning(
+            "Сохранение", SAVE_ERROR_MESSAGE, parent=self.root,
+        )
+
+    def close(self) -> None:
+        self._autosaver.flush()
+        try:
+            self.root.destroy()
+        except tk.TclError:
+            pass
+
     def _render_collection(self) -> None:
         collection = self.gacha.collection
         self.canvas.itemconfigure(
@@ -333,6 +393,7 @@ class GachaApp:
             self._fish_y = float(FISH_END_Y)
             self._draw_fish(species, y=FISH_END_Y)
             self._finish_roll(species)
+            self._autosaver.notify_change()
             return
 
         self._fish_y = float(FISH_START_Y)
@@ -342,6 +403,7 @@ class GachaApp:
         self._set_button_enabled(False)
         self._animation_started = time.monotonic()
         self.root.after(self._frame_ms, self._animate_step)
+        self._autosaver.notify_change()
 
     def _animate_step(self) -> None:
         if not self._animation_running:
@@ -366,12 +428,7 @@ class GachaApp:
     def _finish_roll(self, species: FishSpecies) -> None:
         self._animation_running = False
         self._pending_species = None
-        chance = self.gacha.pool.chance_text(species)
-        self.canvas.itemconfigure("result_name", text=species.name)
-        self.canvas.itemconfigure(
-            "result_meta",
-            text=f"{RARITY_TITLES[species.rarity]} · {chance}",
-        )
+        self._show_result_text(species)
         self._show_reaction(RARITY_REACTIONS[species.rarity])
         self._render_collection()
         self._set_button_enabled(True)
