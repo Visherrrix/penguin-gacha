@@ -13,6 +13,7 @@ from penguin_gacha.gacha import (
     FishSpecies,
     Gacha,
     GachaPool,
+    GameState,
     Rarity,
 )
 
@@ -161,11 +162,92 @@ class RollTests(unittest.TestCase):
         })
 
 
+class GameStateTests(unittest.TestCase):
+    def test_pull_sets_last_species_and_snapshot(self):
+        gacha = Gacha(FixedRng(0.0, 0.97))
+        gacha.pull()
+        gacha.pull()
+        state = gacha.snapshot()
+        self.assertEqual(state.total_rolls, 2)
+        self.assertEqual(state.last_fish, "goldfish")
+        self.assertEqual(state.counts["capelin"], 1)
+        self.assertEqual(state.counts["goldfish"], 1)
+        self.assertEqual(state.counts["tuna"], 0)
+        self.assertEqual(len(state.counts), 8)
+        self.assertEqual(gacha.last_species.id, "goldfish")
+
+    def test_fresh_snapshot(self):
+        gacha = Gacha(FixedRng(0.0))
+        state = gacha.snapshot()
+        self.assertEqual(state.total_rolls, 0)
+        self.assertIsNone(state.last_fish)
+        self.assertEqual(set(state.counts), {s.id for s in FISH_POOL})
+        self.assertTrue(all(value == 0 for value in state.counts.values()))
+
+    def test_restore_valid_state(self):
+        gacha = Gacha(FixedRng(0.0))
+        counts = {s.id: 0 for s in FISH_POOL}
+        counts["capelin"] = 4
+        counts["goldfish"] = 1
+        state = GameState(total_rolls=5, counts=counts, last_fish="goldfish")
+        gacha.restore(state)
+        self.assertEqual(gacha.snapshot(), state)
+        self.assertEqual(gacha.collection.total_rolls, 5)
+        self.assertEqual(gacha.collection.count("capelin"), 4)
+        self.assertEqual(gacha.collection.count("goldfish"), 1)
+        self.assertEqual(gacha.last_species.id, "goldfish")
+
+    def test_restore_can_reset_to_fresh_state(self):
+        gacha = Gacha(FixedRng(0.0))
+        gacha.pull()
+        fresh = GameState(
+            total_rolls=0,
+            counts={s.id: 0 for s in FISH_POOL},
+            last_fish=None,
+        )
+        gacha.restore(fresh)
+        self.assertEqual(gacha.snapshot(), fresh)
+        self.assertIsNone(gacha.last_species)
+
+    def test_restore_rejects_invalid_states_without_mutation(self):
+        gacha = Gacha(FixedRng(0.0))
+        gacha.pull()
+        before = gacha.snapshot()
+        base = {s.id: 0 for s in FISH_POOL}
+
+        cases = [
+            ("unknown last_fish", GameState(1, {**base, "capelin": 1}, "shark")),
+            ("last_fish at zero rolls", GameState(0, base, "capelin")),
+            ("missing last_fish", GameState(1, {**base, "capelin": 1}, None)),
+            ("last_fish count zero", GameState(1, {**base, "tuna": 1}, "capelin")),
+            ("sum mismatch", GameState(2, {**base, "capelin": 1}, "capelin")),
+            ("negative count", GameState(0, {**base, "capelin": -1, "anchovy": 1}, None)),
+            ("unknown species", GameState(1, {**base, "capelin": 1, "shark": 0}, "capelin")),
+            ("missing species", GameState(
+                1, {k: (1 if k == "capelin" else 0) for k in base if k != "tuna"},
+                "capelin",
+            )),
+            ("bool count", GameState(1, {**base, "capelin": True}, "capelin")),
+            ("not a state", object()),
+        ]
+        for name, bad_state in cases:
+            with self.subTest(case=name):
+                with self.assertRaises(ValueError):
+                    gacha.restore(bad_state)  # type: ignore[arg-type]
+                self.assertEqual(gacha.snapshot(), before)
+
+    def test_pool_by_id(self):
+        pool = GachaPool(FISH_POOL)
+        self.assertEqual(pool.by_id("goldfish").name, "Золотая рыбка")
+        self.assertIsNone(pool.by_id("shark"))
+        self.assertIsNone(pool.by_id(None))
+
+
 class DomainIsolationTests(unittest.TestCase):
     def test_domain_import_does_not_load_tkinter(self):
         project_root = Path(__file__).resolve().parents[1]
         code = (
-            "import sys, penguin_gacha, penguin_gacha.gacha; "
+            "import sys, penguin_gacha, penguin_gacha.gacha, penguin_gacha.storage; "
             "sys.exit(1 if 'tkinter' in sys.modules else 0)"
         )
         result = subprocess.run(

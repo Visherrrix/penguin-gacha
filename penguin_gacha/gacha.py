@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol, Sequence
+from typing import Mapping, Protocol, Sequence
 
 TOTAL_WEIGHT = 100
 
@@ -43,6 +43,15 @@ class FishSpecies:
     name: str
     rarity: Rarity
     weight: int
+
+
+@dataclass(frozen=True)
+class GameState:
+    """Сериализуемое состояние прогресса: счётчики, крутки и последняя рыба."""
+
+    total_rolls: int
+    counts: dict[str, int]
+    last_fish: str | None
 
 
 FISH_POOL: tuple[FishSpecies, ...] = (
@@ -94,6 +103,12 @@ class GachaPool:
     def species(self) -> tuple[FishSpecies, ...]:
         return self._species
 
+    def by_id(self, species_id: str | None) -> FishSpecies | None:
+        for item in self._species:
+            if item.id == species_id:
+                return item
+        return None
+
     def roll(self, rng: RandomSource) -> FishSpecies:
         value = rng.random() * TOTAL_WEIGHT
         for upper, item in self._bounds:
@@ -129,6 +144,30 @@ class Collection:
     def counts(self) -> dict[str, int]:
         return dict(self._counts)
 
+    def validate_counts(self, counts: Mapping[str, int], total_rolls: int) -> dict[str, int]:
+        if type(total_rolls) is not int or total_rolls < 0:
+            raise ValueError("Число круток должно быть целым неотрицательным числом.")
+        if not isinstance(counts, Mapping):
+            raise ValueError("Счётчики должны быть отображением вид -> количество.")
+        if set(counts.keys()) != self._species_ids:
+            raise ValueError("Счётчики должны содержать ровно все виды пула.")
+        restored: dict[str, int] = {}
+        for species_id in self._counts:
+            value = counts[species_id]
+            if type(value) is not int or value < 0:
+                raise ValueError(
+                    f"Счётчик вида {species_id!r} должен быть целым неотрицательным числом."
+                )
+            restored[species_id] = value
+        if sum(restored.values()) != total_rolls:
+            raise ValueError("Сумма счётчиков не равна числу круток.")
+        return restored
+
+    def restore(self, counts: Mapping[str, int], total_rolls: int) -> None:
+        restored = self.validate_counts(counts, total_rolls)
+        self._counts = restored
+        self._total_rolls = total_rolls
+
 
 class Gacha:
     """Состояние игры: пул, источник случайности и коллекция."""
@@ -137,8 +176,37 @@ class Gacha:
         self.pool = pool if pool is not None else GachaPool(FISH_POOL)
         self.rng = rng
         self.collection = Collection(self.pool)
+        self.last_species: FishSpecies | None = None
 
     def pull(self) -> FishSpecies:
         species = self.pool.roll(self.rng)
         self.collection.add(species)
+        self.last_species = species
         return species
+
+    def snapshot(self) -> GameState:
+        return GameState(
+            total_rolls=self.collection.total_rolls,
+            counts=self.collection.counts(),
+            last_fish=self.last_species.id if self.last_species is not None else None,
+        )
+
+    def restore(self, state: GameState) -> None:
+        if not isinstance(state, GameState):
+            raise ValueError("Ожидалось состояние игры GameState.")
+        restored_counts = self.collection.validate_counts(state.counts, state.total_rolls)
+        last_species: FishSpecies | None = None
+        if state.last_fish is not None:
+            last_species = self.pool.by_id(state.last_fish)
+            if last_species is None:
+                raise ValueError(f"Неизвестный вид последней рыбы: {state.last_fish!r}.")
+        if state.total_rolls == 0:
+            if last_species is not None:
+                raise ValueError("При нуле круток последняя рыба должна отсутствовать.")
+        else:
+            if last_species is None:
+                raise ValueError("При ненулевом числе круток последняя рыба должна быть указана.")
+            if restored_counts[last_species.id] <= 0:
+                raise ValueError("Счётчик последней рыбы должен быть больше 0.")
+        self.collection.restore(restored_counts, state.total_rolls)
+        self.last_species = last_species

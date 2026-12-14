@@ -8,6 +8,7 @@ from .gacha import (
     FishSpecies,
     Gacha,
     GachaPool,
+    GameState,
     Rarity,
 )
 
@@ -17,6 +18,7 @@ __all__ = [
     "FishSpecies",
     "Gacha",
     "GachaPool",
+    "GameState",
     "RARITY_REACTIONS",
     "RARITY_TITLES",
     "Rarity",
