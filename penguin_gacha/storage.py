@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -108,7 +109,7 @@ class SaveStore:
             raw_text = self.path.read_text(encoding="utf-8")
             raw = json.loads(raw_text)
             state = parse_state(raw)
-        except (OSError, UnicodeError, ValueError):
+        except (OSError, UnicodeError, ValueError, RecursionError):
             self._backup_corrupt()
             return LoadResult(state=None, warning=CORRUPT_WARNING)
         return LoadResult(state=state, warning=None)
@@ -204,7 +205,7 @@ class AutoSaver:
             self._cancel_pending_timer()
             self._attempt()
         elif self._timer is None:
-            delay_ms = max(1, round((self._interval - elapsed) * 1000))
+            delay_ms = max(1, math.ceil((self._interval - elapsed) * 1000))
             self._timer = self._schedule(delay_ms, self._on_timer)
 
     def _cancel_pending_timer(self) -> None:

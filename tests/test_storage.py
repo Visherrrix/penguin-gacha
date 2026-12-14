@@ -145,6 +145,7 @@ class CorruptSaveTests(unittest.TestCase):
         cases.append(("empty_file", ""))
         cases.append(("json_list", "[]"))
         cases.append(("json_null", "null"))
+        cases.append(("deep_nesting", "[" * 5000 + "]" * 5000))
         add_dict_case("missing_field", lambda p: p.pop("counts"))
         add_dict_case("extra_field", lambda p: p.update(extra=1))
         add_dict_case("version_2", lambda p: p.update(version=2))
@@ -152,7 +153,14 @@ class CorruptSaveTests(unittest.TestCase):
         add_dict_case("version_float", lambda p: p.update(version=1.0))
         add_dict_case("total_negative", lambda p: p.update(total_rolls=-1))
         add_dict_case("total_float", lambda p: p.update(total_rolls=12.0))
-        add_dict_case("total_bool", lambda p: p.update(total_rolls=True))
+        add_dict_case(
+            "total_bool",
+            lambda p: p.update(
+                total_rolls=True,
+                last_fish="capelin",
+                counts={**fresh_counts(), "capelin": 1},
+            ),
+        )
         add_dict_case("total_string", lambda p: p.update(total_rolls="12"))
         add_dict_case(
             "counts_missing_species",
@@ -172,7 +180,11 @@ class CorruptSaveTests(unittest.TestCase):
         )
         add_dict_case(
             "counts_bool",
-            lambda p: p["counts"].update(capelin=True),
+            lambda p: p.update(
+                total_rolls=1,
+                last_fish="capelin",
+                counts={**fresh_counts(), "capelin": True},
+            ),
         )
         add_dict_case("counts_not_dict", lambda p: p.update(counts=[]))
         add_dict_case("sum_mismatch", lambda p: p.update(total_rolls=13))
@@ -214,6 +226,22 @@ class CorruptSaveTests(unittest.TestCase):
                     sorted(p.name for p in saves_dir.iterdir()),
                     [backup.name],
                 )
+
+    def test_invalid_utf8_is_corrupt_and_backed_up(self):
+        path, saves_dir = self._paths("bad_utf8")
+        raw_bytes = b"\xff\xfe\x00{bad"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw_bytes)
+        store = SaveStore(path, now=lambda: self.fixed_now)
+
+        result = store.load()
+
+        self.assertIsNone(result.state)
+        self.assertEqual(result.warning, CORRUPT_WARNING)
+        self.assertFalse(path.exists())
+        backup = saves_dir / "save.json.bak-20261215-143005"
+        self.assertTrue(backup.exists())
+        self.assertEqual(backup.read_bytes(), raw_bytes)
 
     def test_backup_name_collision_adds_suffix(self):
         path, saves_dir = self._paths("collision")
@@ -400,6 +428,16 @@ class AutoSaverTests(unittest.TestCase):
 
         h.advance(2.0)  # t = 6.0
         self.assertEqual(h.calls, [(0.0, 1), (3.0, 2), (6.0, 3)])
+
+    def test_delay_rounds_up_so_interval_never_shortens(self):
+        h = AutoSaverHarness()
+        h.change()
+        h.advance(0.0006)
+        h.change()
+        h.advance(10)
+        self.assertEqual(len(h.calls), 2)
+        gap = h.calls[1][0] - h.calls[0][0]
+        self.assertGreaterEqual(gap, 3.0 - 1e-9)
 
     def test_change_after_interval_saves_immediately(self):
         h = AutoSaverHarness()

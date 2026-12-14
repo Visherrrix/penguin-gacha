@@ -228,6 +228,7 @@ class GameStateTests(unittest.TestCase):
                 "capelin",
             )),
             ("bool count", GameState(1, {**base, "capelin": True}, "capelin")),
+            ("bool total", GameState(True, {**base, "capelin": 1}, "capelin")),
             ("not a state", object()),
         ]
         for name, bad_state in cases:
