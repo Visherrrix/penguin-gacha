@@ -27,6 +27,7 @@ SCENE_W = 520
 FISH_X = 260
 FISH_START_Y = 88
 FISH_END_Y = 372
+AUTOSAVE_INTERVAL_MS = 3000
 
 FONT = "Segoe UI"
 INK = "#1B2430"
@@ -90,7 +91,7 @@ class GachaApp:
     def __init__(self, root: tk.Tk, *, gacha: Gacha | None = None,
                  animate: bool = True, animation_ms: int = 600,
                  frame_ms: int = 33, store: SaveStore | None = None,
-                 autosave_interval_ms: int = 3000) -> None:
+                 autosave_interval_ms: int = AUTOSAVE_INTERVAL_MS) -> None:
         self.root = root
         self.store = store if store is not None else SaveStore()
         self.gacha = gacha if gacha is not None else Gacha(rng=random.Random())

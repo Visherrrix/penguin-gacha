@@ -12,7 +12,7 @@ from penguin_gacha.storage import (
     SAVE_ERROR_MESSAGE,
     SaveStore,
 )
-from penguin_gacha.ui import FISH_END_Y, GachaApp
+from penguin_gacha.ui import AUTOSAVE_INTERVAL_MS, FISH_END_Y, GachaApp
 
 
 class FixedRng:
@@ -214,7 +214,11 @@ class UiTests(unittest.TestCase):
         self.store.save(state)
         saved_text = self.save_path.read_text(encoding="utf-8")
 
-        app = self._make_app(0.0, animate=True)
+        with mock.patch.object(
+            self.store, "save", wraps=self.store.save,
+        ) as save_mock:
+            app = self._make_app(0.0, animate=True)
+        save_mock.assert_not_called()
 
         self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 5")
         self.assertEqual(self._text(app.canvas, "result_name"), "Золотая рыбка")
@@ -229,6 +233,19 @@ class UiTests(unittest.TestCase):
         self.assertIsNotNone(bbox)
         self.assertGreater(bbox[3], FISH_END_Y)
         self.assertLess(bbox[3], FISH_END_Y + 40)
+        self.assertEqual(self.save_path.read_text(encoding="utf-8"), saved_text)
+
+    def test_restores_empty_save_as_fresh_state(self):
+        counts = {species.id: 0 for species in FISH_POOL}
+        self.store.save(GameState(total_rolls=0, counts=counts, last_fish=None))
+        saved_text = self.save_path.read_text(encoding="utf-8")
+
+        app = self._make_app(0.0)
+
+        self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 0")
+        self.assertEqual(self._text(app.canvas, "result_name"), "Пока пусто")
+        self.assertEqual(app.canvas.find_withtag("dropped_fish"), ())
+        self.assertEqual(app.canvas.find_withtag("speech"), ())
         self.assertEqual(self.save_path.read_text(encoding="utf-8"), saved_text)
 
     def test_rolls_save_immediately_and_idle_timer_saves_pending(self):
@@ -278,6 +295,60 @@ class UiTests(unittest.TestCase):
         self.assertEqual(saved.counts["capelin"], 1)
         self.assertEqual(saved.counts["goldfish"], 1)
         self.assertEqual(saved.last_fish, "goldfish")
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
+    def test_window_close_protocol_flushes_pending_changes(self):
+        app = self._make_app(0.0, 0.97, autosave_interval_ms=10000)
+        app.roll_button.invoke()
+        app.roll_button.invoke()
+        self.assertEqual(self.store.load().state.total_rolls, 1)
+
+        handler = self.root.protocol("WM_DELETE_WINDOW")
+        self.assertTrue(handler)
+        self.root.tk.call(handler)
+
+        saved = self.store.load().state
+        self.assertEqual(saved.total_rolls, 2)
+        self.assertEqual(saved.last_fish, "goldfish")
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
+    def test_animated_roll_saves_and_close_during_animation_flushes(self):
+        app = self._make_app(
+            0.97, 0.0, animate=True, animation_ms=200, frame_ms=10,
+            autosave_interval_ms=10000,
+        )
+
+        app.roll_button.invoke()
+        saved = self.store.load().state
+        self.assertIsNotNone(saved)
+        self.assertEqual(saved.total_rolls, 1)
+        self.assertEqual(saved.last_fish, "goldfish")
+
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and str(app.roll_button.cget("state")) != "normal":
+            self.root.update()
+            time.sleep(0.005)
+        self.root.update()
+        self.assertEqual(str(app.roll_button.cget("state")), "normal")
+
+        app.roll_button.invoke()  # вторая крутка, анимация ещё идёт
+        self.assertEqual(str(app.roll_button.cget("state")), "disabled")
+        self.assertEqual(self.store.load().state.total_rolls, 1)
+
+        app.close()
+
+        saved = self.store.load().state
+        self.assertEqual(saved.total_rolls, 2)
+        self.assertEqual(saved.last_fish, "capelin")
+        self.assertEqual(saved.counts["goldfish"], 1)
+        self.assertEqual(saved.counts["capelin"], 1)
+
+    def test_default_autosave_interval_is_three_seconds(self):
+        self.assertEqual(AUTOSAVE_INTERVAL_MS, 3000)
+        app = self._make_app(0.0)
+        self.assertEqual(app._autosaver._interval, 3.0)
 
     def test_close_without_changes_creates_no_save(self):
         app = self._make_app(0.0)
@@ -328,6 +399,42 @@ class UiTests(unittest.TestCase):
             app.close()
             self.assertEqual(save_mock.call_count, 2)
             self.assertEqual(warn.call_count, 1)
+
+    def test_success_after_error_allows_new_warning(self):
+        original_save = self.store.save
+        failing = {"on": True}
+
+        def flaky_save(state):
+            if failing["on"]:
+                raise OSError("disk")
+            return original_save(state)
+
+        with mock.patch.object(
+            self.store, "save", side_effect=flaky_save,
+        ) as save_mock, mock.patch(
+            "penguin_gacha.ui.messagebox.showwarning",
+        ) as warn:
+            app = self._make_app(
+                0.0, 0.0, 0.0, autosave_interval_ms=50,
+            )
+
+            app.roll_button.invoke()  # ошибка -> окно
+            self.assertEqual(warn.call_count, 1)
+            self.assertTrue(app._autosaver.dirty)
+
+            failing["on"] = False
+            time.sleep(0.06)
+            app.roll_button.invoke()  # успешная запись после паузы
+            self.assertFalse(app._autosaver.dirty)
+            self.assertEqual(save_mock.call_count, 2)
+            self.assertEqual(warn.call_count, 1)
+
+            failing["on"] = True
+            time.sleep(0.06)
+            app.roll_button.invoke()  # новая серия ошибок -> новое окно
+            self.assertEqual(save_mock.call_count, 3)
+            self.assertEqual(warn.call_count, 2)
+            self.assertTrue(app._autosaver.dirty)
 
 
 if __name__ == "__main__":
