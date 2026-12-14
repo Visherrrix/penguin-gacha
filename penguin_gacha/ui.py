@@ -105,6 +105,7 @@ class GachaApp:
         self._frame_ms = max(1, frame_ms)
         self._animation_running = False
         self._animation_started = 0.0
+        self._animation_after_id: str | None = None
         self._fish_y = float(FISH_START_Y)
         self._pending_species: FishSpecies | None = None
         self._fish_tag = "dropped_fish"
@@ -293,7 +294,16 @@ class GachaApp:
             "Сохранение", SAVE_ERROR_MESSAGE, parent=self.root,
         )
 
+    def _cancel_animation_timer(self) -> None:
+        if self._animation_after_id is not None:
+            token, self._animation_after_id = self._animation_after_id, None
+            try:
+                self.root.after_cancel(token)
+            except tk.TclError:
+                pass
+
     def close(self) -> None:
+        self._cancel_animation_timer()
         self._autosaver.flush()
         try:
             self.root.destroy()
@@ -403,10 +413,11 @@ class GachaApp:
         self._animation_running = True
         self._set_button_enabled(False)
         self._animation_started = time.monotonic()
-        self.root.after(self._frame_ms, self._animate_step)
+        self._animation_after_id = self.root.after(self._frame_ms, self._animate_step)
         self._autosaver.notify_change()
 
     def _animate_step(self) -> None:
+        self._animation_after_id = None
         if not self._animation_running:
             return
 
@@ -424,7 +435,7 @@ class GachaApp:
                 self._finish_roll(species)
             return
 
-        self.root.after(self._frame_ms, self._animate_step)
+        self._animation_after_id = self.root.after(self._frame_ms, self._animate_step)
 
     def _finish_roll(self, species: FishSpecies) -> None:
         self._animation_running = False

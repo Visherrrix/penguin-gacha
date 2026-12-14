@@ -345,6 +345,22 @@ class UiTests(unittest.TestCase):
         self.assertEqual(saved.counts["goldfish"], 1)
         self.assertEqual(saved.counts["capelin"], 1)
 
+    def test_close_cancels_pending_animation_timer(self):
+        app = self._make_app(
+            0.0, animate=True, animation_ms=500, frame_ms=20,
+            autosave_interval_ms=10000,
+        )
+        app.roll_button.invoke()
+        pending = app._animation_after_id
+        self.assertIsNotNone(pending)
+
+        with mock.patch.object(
+            self.root, "after_cancel", wraps=self.root.after_cancel,
+        ) as cancel_mock:
+            app.close()
+
+        cancel_mock.assert_called_once_with(pending)
+
     def test_default_autosave_interval_is_three_seconds(self):
         self.assertEqual(AUTOSAVE_INTERVAL_MS, 3000)
         app = self._make_app(0.0)
