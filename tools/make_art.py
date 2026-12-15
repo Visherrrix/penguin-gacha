@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Генератор картинок приложения: серый пингвин и 8 видов рыб.
+"""Генератор картинок приложения: 24 PNG рыб; пингвин копируется из dark-pingvi.png.
 
 Запуск из папки penguin-gacha/:
 
@@ -306,7 +306,6 @@ def _fish_tuna(p: Pen) -> None:
     p.ellipse((46, 37, 118, 49), fill=c["back"], outline="")
     p.ellipse((40, 56, 122, 67), fill=c["belly"], outline="")
     _draw_eye(p, 115, 45)
-    p.polygon([(60, 33), (72, 16), (94, 34)], fill=c["fin"], outline=OUTLINE, width=2.0)
     p.polygon([(76, 60), (92, 78), (104, 60)], fill=c["fin"], outline=OUTLINE, width=2.0)
 
 
@@ -326,8 +325,8 @@ def _fish_goldfish(p: Pen) -> None:
     p.ellipse((54, 37, 106, 46), fill=c["back"], outline="")
     _draw_eye(p, 108, 45, outline="#6E4700")
     _draw_mouth(p, 126, 52, outline="#6E4700")
-    # Блеск.
-    _draw_sparkle(p, 20, 23, 6.5)
+    # Блеск: отдельные искры в свободном поле вокруг тела и хвоста.
+    _draw_sparkle(p, 20, 11, 5.5)
     _draw_sparkle(p, 140, 20, 5.5)
     _draw_sparkle(p, 142, 77, 4.5)
     _draw_sparkle(p, 27, 84, 4.5)
@@ -366,7 +365,13 @@ def make_gray(small: Image.Image) -> Image.Image:
     gray = Image.merge("RGB", (red, green, blue)).convert("L")
     gray = gray.point(lambda value: int(value * 0.55 + 100))
     alpha = alpha.point(lambda value: int(value * 0.78))
-    return Image.merge("RGBA", (gray, gray, gray, alpha))
+    result = Image.merge("RGBA", (gray, gray, gray, alpha))
+    pixels = result.load()
+    for y in range(result.height):
+        for x in range(result.width):
+            if pixels[x, y][3] == 0:
+                pixels[x, y] = (0, 0, 0, 0)
+    return result
 
 
 # ---------------------------------------------------------------------------

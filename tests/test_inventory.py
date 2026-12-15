@@ -73,7 +73,7 @@ class InventoryDrawerTests(unittest.TestCase):
         self.assertEqual((GRID_GAP, GRID_COLUMNS), (12, 4))
         self.assertEqual(GRID_LEFT, 156)
         self.assertEqual(GRID_TOP, 92)
-        self.assertTrue(140 <= DRAWER_ANIMATION_MS <= 200)
+        self.assertTrue(150 <= DRAWER_ANIMATION_MS <= 200)
 
         self._open()
         canvas = self.drawer.canvas
@@ -107,8 +107,11 @@ class InventoryDrawerTests(unittest.TestCase):
         canvas = self.drawer.canvas
         self.assertEqual(self._text("inventory_title"), "Инвентарь")
         self.assertEqual(self._text("inventory_total"), "Всего круток: 0")
-        self.assertEqual(self._text("close_button") if canvas.find_withtag("close_button") else "Закрыть", "Закрыть")
         self.assertEqual(self.drawer.close_button.cget("text"), "Закрыть")
+        buttons = [w for w in canvas.winfo_children() if isinstance(w, tk.Button)]
+        self.assertEqual(len(buttons), 1, "у шторки должна быть ровно одна кнопка")
+        self.assertEqual(buttons[0].cget("text"), "Закрыть")
+        self.assertNotIn("Свернуть", [b.cget("text") for b in buttons])
 
         for index, species in enumerate(FISH_POOL):
             row, col = divmod(index, GRID_COLUMNS)

@@ -33,6 +33,13 @@ def zero_counts() -> dict[str, int]:
     return {species.id: 0 for species in FISH_POOL}
 
 
+def _sleep_at_least(seconds: float) -> None:
+    """Пауза не короче seconds по монотонным часам (sleep на Windows может проснуться раньше)."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        time.sleep(min(0.01, max(0.0, deadline - time.monotonic())))
+
+
 class UiTests(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory()
@@ -274,6 +281,12 @@ class UiTests(unittest.TestCase):
         )
         self.assertEqual(drawer.close_button.cget("text"), "Закрыть")
         self.assertFalse(hasattr(drawer, "minimize_button"))
+        drawer_buttons = [
+            w for w in drawer.canvas.winfo_children() if isinstance(w, tk.Button)
+        ]
+        self.assertEqual(len(drawer_buttons), 1)
+        self.assertEqual(drawer_buttons[0].cget("text"), "Закрыть")
+        self.assertNotIn("Свернуть", [b.cget("text") for b in drawer_buttons])
         self.assertEqual(
             sorted(w.cget("text") for w in (app.roll_button, app.inventory_button, drawer.close_button)),
             sorted(["Поймать рыбу", "Инвентарь", "Закрыть"]),
@@ -613,14 +626,14 @@ class UiTests(unittest.TestCase):
             self.assertTrue(app._autosaver.dirty)
 
             failing["on"] = False
-            time.sleep(0.06)
+            _sleep_at_least(0.06)
             app.roll_button.invoke()
             self.assertFalse(app._autosaver.dirty)
             self.assertEqual(save_mock.call_count, 2)
             self.assertEqual(warn.call_count, 1)
 
             failing["on"] = True
-            time.sleep(0.06)
+            _sleep_at_least(0.06)
             app.roll_button.invoke()
             self.assertEqual(save_mock.call_count, 3)
             self.assertEqual(warn.call_count, 2)
