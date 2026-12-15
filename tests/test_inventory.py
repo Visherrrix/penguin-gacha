@@ -7,6 +7,7 @@ from unittest import mock
 import penguin_gacha.inventory as inventory_module
 from penguin_gacha.assets import load_assets
 from penguin_gacha.gacha import FISH_POOL
+from tests._gui import hidden_root, hide_window
 from penguin_gacha.inventory import (
     BLUE,
     CARD_BG,
@@ -95,10 +96,7 @@ class InventoryPositionTests(unittest.TestCase):
 
 class InventoryWindowTests(unittest.TestCase):
     def setUp(self):
-        self.root = tk.Tk()
-        self.root.geometry("800x560+40+40")
-        self.root.attributes("-alpha", 0.0)
-        self.root.update()
+        self.root = hidden_root()
         self.addCleanup(self._destroy)
         self.art = load_assets(self.root)
         self.inventory = InventoryWindow(self.root, self.art)
@@ -121,6 +119,7 @@ class InventoryWindowTests(unittest.TestCase):
             main_rect if main_rect is not None else self.main_rect,
             work_area if work_area is not None else self.work_area,
         )
+        hide_window(self.inventory.window)
         self.root.update()
 
     def _text(self, tag):
@@ -247,6 +246,8 @@ class InventoryWindowTests(unittest.TestCase):
         counts = zero_counts()
         counts["tuna"] = 1
         self.inventory.open(counts, 1, self.main_rect, self.work_area)
+        hide_window(self.inventory.window)
+        self.root.update()
         self.assertIs(self.inventory.window, window)
         self.assertTrue(self.inventory.visible)
         self.assertEqual(self._text("count_tuna"), "×1")
@@ -281,6 +282,7 @@ class InventoryWindowTests(unittest.TestCase):
         counts = zero_counts()
         counts["herring"] = 4
         self.inventory.open(counts, 4, self.main_rect, self.work_area)
+        hide_window(self.inventory.window)
         self.root.update()
 
         self.assertIs(self.inventory.window, window)
@@ -321,6 +323,7 @@ class InventoryWindowTests(unittest.TestCase):
         counts = zero_counts()
         counts["salmon"] = 2
         self.inventory.show(counts, total_rolls=2)
+        hide_window(self.inventory.window)
         self.root.update()
 
         self.assertIs(self.inventory.window, window)
