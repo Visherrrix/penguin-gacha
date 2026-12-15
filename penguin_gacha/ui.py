@@ -108,6 +108,7 @@ class GachaApp:
         self._speech_tag = "speech"
         self._last_main_xy: tuple[int, int] | None = None
         self._inventory_hidden_with_main = False
+        self._inventory_needs_reposition = False
 
         self._inventory = InventoryWindow(self.root, self.art)
         self._autosaver = AutoSaver(
@@ -302,11 +303,16 @@ class GachaApp:
         if self._animation_running:
             return
         self._inventory_hidden_with_main = False
+        main_rect = self._main_rect()
+        work_area = work_area_for_window(self.root)
+        if self._inventory.exists and self._inventory_needs_reposition:
+            self._inventory.reposition(main_rect, work_area)
+        self._inventory_needs_reposition = False
         self._inventory.open(
             self.gacha.collection.counts(),
             self.gacha.collection.total_rolls,
-            self._main_rect(),
-            work_area_for_window(self.root),
+            main_rect,
+            work_area,
         )
 
     def _on_main_configure(self, event) -> None:
@@ -316,8 +322,11 @@ class GachaApp:
         if position == self._last_main_xy:
             return
         self._last_main_xy = position
-        if self._inventory.exists and self._inventory.visible:
-            self._inventory.reposition(self._main_rect(), work_area_for_window(self.root))
+        if self._inventory.exists:
+            if self._inventory.visible:
+                self._inventory.reposition(self._main_rect(), work_area_for_window(self.root))
+            else:
+                self._inventory_needs_reposition = True
 
     def _on_main_unmap(self, event) -> None:
         if event.widget is not self.root:
@@ -332,6 +341,11 @@ class GachaApp:
         if self._inventory_hidden_with_main:
             self._inventory_hidden_with_main = False
             if self._inventory.exists:
+                if self._inventory_needs_reposition:
+                    self._inventory.reposition(
+                        self._main_rect(), work_area_for_window(self.root),
+                    )
+                    self._inventory_needs_reposition = False
                 self._inventory.show(
                     self.gacha.collection.counts(),
                     self.gacha.collection.total_rolls,

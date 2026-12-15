@@ -694,6 +694,35 @@ class MappedUiTests(unittest.TestCase):
             self.assertEqual(inv_outer[0], main_outer[2] + 8)
             self.assertEqual(inv_outer[1], main_outer[1])
 
+    def test_minimized_inventory_repositions_when_main_moved_then_restored(self):
+        app = self.app
+        window = self._open_inventory()
+        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
+        self.root.update()
+        app._inventory.minimize_button.invoke()
+        self.root.update()
+        self.assertFalse(app._inventory.visible)
+
+        root_x = self.root.winfo_rootx()
+        root_y = self.root.winfo_rooty()
+        self.root.geometry(f"800x560+{root_x + 120}+{root_y + 80}")
+        self.root.update()
+        self.root.update_idletasks()
+
+        app.inventory_button.invoke()
+        hide_window(window)
+        self.root.update()
+
+        expected_x, expected_y = inventory_position(
+            app._main_rect(), app._inventory.outer_size(),
+            work_area_for_window(self.root),
+        )
+        self.assertTrue(app._inventory.visible)
+        self.assertTrue(
+            window.geometry().endswith(f"+{expected_x}+{expected_y}"),
+            msg=window.geometry(),
+        )
+
     def test_main_unmap_hides_inventory_and_map_restores(self):
         app = self.app
         window = self._open_inventory()
