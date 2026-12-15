@@ -192,6 +192,7 @@ def _fish_anchovy(p: Pen) -> None:
     # Яркая серебристая полоса вдоль тела.
     p.ellipse((44, 47, 124, 54), fill="#F6FDFF", outline="")
     p.ellipse((42, 35, 120, 43), fill=c["back"], outline="")
+    _draw_eye(p, 115, 45)
     p.polygon([(72, 59), (86, 75), (98, 60)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -203,6 +204,7 @@ def _fish_herring(p: Pen) -> None:
     p.ellipse((46, 56, 122, 66), fill=c["belly"], outline="")
     for x, y in ((60, 42), (74, 40), (90, 41), (104, 43)):
         p.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#3F6B7C", outline="")
+    _draw_eye(p, 117, 45)
     p.polygon([(74, 60), (88, 76), (99, 61)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -218,6 +220,7 @@ def _fish_mackerel(p: Pen) -> None:
             fill="#1F5A5C", outline="",
         )
     p.ellipse((44, 55, 122, 66), fill=c["belly"], outline="")
+    _draw_eye(p, 116, 45)
     p.polygon([(72, 60), (86, 76), (98, 61)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -230,6 +233,7 @@ def _fish_sprat(p: Pen) -> None:
     # Тёмные точки у жабр.
     for y in (45, 50, 55):
         p.ellipse((96, y - 1.5, 99, y + 1.5), fill="#1F4F61", outline="")
+    _draw_eye(p, 115, 46)
     p.polygon([(76, 58), (88, 73), (97, 59)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -241,6 +245,7 @@ def _fish_salmon(p: Pen) -> None:
     p.ellipse((42, 56, 122, 66), fill=c["belly"], outline="")
     for x, y in ((56, 40), (70, 38), (86, 41), (102, 39), (116, 43)):
         p.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#8E3F3A", outline="")
+    _draw_eye(p, 116, 45)
     p.polygon([(72, 60), (86, 77), (99, 61)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -254,6 +259,7 @@ def _fish_tuna(p: Pen) -> None:
                eye_x=115, eye_y=45, mouth_x=132, mouth_y=53)
     p.ellipse((28, 31, 132, 46), fill=c["back"], outline="")
     p.ellipse((40, 56, 122, 67), fill=c["belly"], outline="")
+    _draw_eye(p, 115, 45)
     p.polygon([(60, 33), (72, 16), (94, 34)], fill=c["fin"], outline=OUTLINE, width=2.0)
     p.polygon([(76, 60), (92, 78), (104, 60)], fill=c["fin"], outline=OUTLINE, width=2.0)
 

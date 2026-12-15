@@ -1,20 +1,29 @@
 # -*- coding: utf-8 -*-
+import ctypes
 import tkinter as tk
 import unittest
+from unittest import mock
 
+import penguin_gacha.inventory as inventory_module
 from penguin_gacha.assets import load_assets
 from penguin_gacha.gacha import FISH_POOL
 from penguin_gacha.inventory import (
     BLUE,
+    CARD_BG,
     CARD_HEIGHT,
+    CARD_LINE,
     CARD_WIDTH,
     GRID_COLUMNS,
     GRID_GAP,
     GRID_MARGIN,
     GRID_TOP,
+    INK,
     INVENTORY_HEIGHT,
     INVENTORY_WIDTH,
+    LOCKED_BG,
+    LOCKED_LINE,
     LOCKED_TEXT,
+    MUTED,
     InventoryWindow,
     inventory_position,
     work_area_for_window,
@@ -164,6 +173,35 @@ class InventoryWindowTests(unittest.TestCase):
         self.assertEqual(self._text("meta_tuna"), "редкая · 4%")
         self.assertEqual(self._text("meta_goldfish"), "легендарная · 3%")
 
+    def test_layout_constants_and_card_geometry_match_spec(self):
+        self.assertEqual((INVENTORY_WIDTH, INVENTORY_HEIGHT), (520, 460))
+        self.assertEqual((CARD_WIDTH, CARD_HEIGHT), (113, 152))
+        self.assertEqual((GRID_MARGIN, GRID_GAP, GRID_COLUMNS), (16, 12, 4))
+        self._open()
+        canvas = self.inventory.canvas
+
+        # Литеральные координаты счётчиков: x = 16 + col*125 + 56.5, y = 56 + row*164 + 132.
+        self.assertEqual(
+            canvas.coords(canvas.find_withtag("count_capelin")[0]), [72.5, 188.0]
+        )
+        self.assertEqual(
+            canvas.coords(canvas.find_withtag("count_mackerel")[0]), [447.5, 188.0]
+        )
+        self.assertEqual(
+            canvas.coords(canvas.find_withtag("count_sprat")[0]), [72.5, 352.0]
+        )
+        self.assertEqual(
+            canvas.coords(canvas.find_withtag("count_goldfish")[0]), [447.5, 352.0]
+        )
+
+        points = canvas.coords(canvas.find_withtag("card_capelin")[0])
+        xs = points[0::2]
+        ys = points[1::2]
+        self.assertEqual(min(xs), 16)
+        self.assertEqual(max(xs), 16 + 113)
+        self.assertEqual(min(ys), 56)
+        self.assertEqual(max(ys), 56 + 152)
+
     def test_update_changes_counts_and_first_catch_card(self):
         self._open()
         counts = zero_counts()
@@ -187,6 +225,16 @@ class InventoryWindowTests(unittest.TestCase):
                          str(self.art.fish_small_gray["tuna"]))
         self.assertEqual(canvas.itemcget("count_capelin", "fill"), BLUE)
         self.assertEqual(canvas.itemcget("count_tuna", "fill"), LOCKED_TEXT)
+        self.assertEqual(canvas.itemcget("name_capelin", "fill"), INK)
+        self.assertEqual(canvas.itemcget("meta_capelin", "fill"), MUTED)
+        self.assertEqual(canvas.itemcget("name_goldfish", "fill"), INK)
+        self.assertEqual(canvas.itemcget("meta_goldfish", "fill"), MUTED)
+        self.assertEqual(canvas.itemcget("name_tuna", "fill"), LOCKED_TEXT)
+        self.assertEqual(canvas.itemcget("meta_tuna", "fill"), LOCKED_TEXT)
+        self.assertEqual(canvas.itemcget("card_capelin", "fill"), CARD_BG)
+        self.assertEqual(canvas.itemcget("card_capelin", "outline"), CARD_LINE)
+        self.assertEqual(canvas.itemcget("card_tuna", "fill"), LOCKED_BG)
+        self.assertEqual(canvas.itemcget("card_tuna", "outline"), LOCKED_LINE)
 
     def test_minimize_hides_window_and_inventory_button_restores_same_window(self):
         self._open()
@@ -258,6 +306,87 @@ class InventoryWindowTests(unittest.TestCase):
         self.root.update()
         self.assertTrue(window.geometry().startswith(
             f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+1108+580"), msg=window.geometry())
+
+    def test_show_restores_hidden_window_preserving_manual_position(self):
+        self._open()
+        window = self.inventory.window
+        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
+        self.root.update()
+
+        self.inventory.hide()
+        self.root.update()
+        self.assertTrue(self.inventory.exists)
+        self.assertFalse(self.inventory.visible)
+
+        counts = zero_counts()
+        counts["salmon"] = 2
+        self.inventory.show(counts, total_rolls=2)
+        self.root.update()
+
+        self.assertIs(self.inventory.window, window)
+        self.assertTrue(self.inventory.visible)
+        self.assertTrue(window.geometry().endswith("+40+50"), msg=window.geometry())
+        self.assertEqual(self._text("count_salmon"), "×2")
+        self.assertEqual(self._text("inventory_total"), "Всего круток: 2")
+
+    def test_operations_on_closed_window_are_safe(self):
+        self._open()
+        self.inventory.close()
+        counts = zero_counts()
+        counts["tuna"] = 1
+        self.inventory.update(counts, 1)
+        self.inventory.hide()
+        self.inventory.show(counts, 1)
+        self.inventory.reposition(self.main_rect, self.work_area)
+        self.inventory.close()
+        self.assertFalse(self.inventory.exists)
+        self.assertFalse(self.inventory.visible)
+
+    def test_work_area_uses_rc_work_not_full_monitor(self):
+        class FakeUser32:
+            def __init__(self):
+                def monitor_from_window(hwnd, flags):
+                    return 123
+
+                def get_monitor_info_w(monitor, ptr):
+                    info = ptr._obj
+                    info.rcMonitor.left, info.rcMonitor.top = 0, 0
+                    info.rcMonitor.right, info.rcMonitor.bottom = 2048, 1152
+                    info.rcWork.left, info.rcWork.top = 10, 20
+                    info.rcWork.right, info.rcWork.bottom = 2038, 1092
+                    return 1
+
+                self.MonitorFromWindow = monitor_from_window
+                self.GetMonitorInfoW = get_monitor_info_w
+
+        class FakeWindow:
+            def wm_frame(self):
+                return "0x1"
+
+        with mock.patch.object(
+            inventory_module, "_get_user32", return_value=FakeUser32(),
+        ):
+            self.assertEqual(
+                work_area_for_window(FakeWindow()), (10, 20, 2038, 1092),
+            )
+
+    def test_work_area_falls_back_to_screen_size_on_error(self):
+        class FakeWindow:
+            def wm_frame(self):
+                raise OSError("no winapi")
+
+            def winfo_screenwidth(self):
+                return 1366
+
+            def winfo_screenheight(self):
+                return 768
+
+        with mock.patch.object(
+            inventory_module, "_get_user32", side_effect=OSError("no winapi"),
+        ):
+            self.assertEqual(
+                work_area_for_window(FakeWindow()), (0, 0, 1366, 768),
+            )
 
     def test_work_area_has_positive_size(self):
         left, top, right, bottom = work_area_for_window(self.root)

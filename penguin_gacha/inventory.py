@@ -10,6 +10,17 @@ from typing import Mapping
 from .assets import ArtAssets
 from .gacha import FISH_POOL, RARITY_TITLES
 
+if sys.platform == "win32":
+    from ctypes import wintypes
+
+    class MONITORINFO(ctypes.Structure):
+        _fields_ = [
+            ("cbSize", wintypes.DWORD),
+            ("rcMonitor", wintypes.RECT),
+            ("rcWork", wintypes.RECT),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
 INVENTORY_WIDTH = 520
 INVENTORY_HEIGHT = 460
 INVENTORY_GAP = 8
@@ -70,21 +81,15 @@ def inventory_position(main_rect, inv_size, work_area, gap: int = INVENTORY_GAP)
     return int(round(x)), int(round(y))
 
 
+def _get_user32():
+    return ctypes.windll.user32
+
+
 def work_area_for_window(window: tk.Misc) -> tuple[int, int, int, int]:
     """Рабочая область монитора окна без панели задач (WinAPI, с запасным вариантом)."""
     if sys.platform == "win32":
         try:
-            from ctypes import wintypes
-
-            class MONITORINFO(ctypes.Structure):
-                _fields_ = [
-                    ("cbSize", wintypes.DWORD),
-                    ("rcMonitor", wintypes.RECT),
-                    ("rcWork", wintypes.RECT),
-                    ("dwFlags", wintypes.DWORD),
-                ]
-
-            user32 = ctypes.windll.user32
+            user32 = _get_user32()
             user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
             user32.MonitorFromWindow.restype = wintypes.HANDLE
             user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
@@ -288,6 +293,19 @@ class InventoryWindow:
         if not was_visible:
             self.reposition(main_rect, work_area)
             self._window.deiconify()
+        self._window.lift()
+        try:
+            self._window.focus_force()
+        except tk.TclError:
+            pass
+
+    def show(self, counts: Mapping[str, int], total_rolls: int) -> None:
+        """Показать существующее скрытое окно, сохранив его позицию."""
+        if not self.exists:
+            return
+        self.update(counts, total_rolls)
+        assert self._window is not None
+        self._window.deiconify()
         self._window.lift()
         try:
             self._window.focus_force()
