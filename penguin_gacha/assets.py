@@ -13,7 +13,7 @@ ASSETS_DIR = Path(__file__).resolve().parent / "assets"
 FISH_DIR = ASSETS_DIR / "fish"
 REBUILD_COMMAND = "python tools/make_art.py"
 
-PENGUIN_SIZE = (240, 260)
+PENGUIN_SIZE = (238, 250)
 FISH_LARGE_SIZE = (160, 100)
 FISH_SMALL_SIZE = (96, 64)
 

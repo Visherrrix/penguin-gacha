@@ -24,10 +24,10 @@ from penguin_gacha.gacha import FISH_POOL  # noqa: E402
 ASSETS_DIR = ROOT / "penguin_gacha" / "assets"
 FISH_DIR = ASSETS_DIR / "fish"
 
-SCALE = 4
+SCALE = 8
 OUTLINE = "#2B3038"
 
-PENGUIN_SIZE = (240, 260)
+PENGUIN_SIZE = (238, 250)
 FISH_LARGE_SIZE = (160, 100)
 FISH_SMALL_SIZE = (96, 64)
 # 160x100 -> 90x56: остаются прозрачные поля по краям миниатюры 96x64.
@@ -84,8 +84,54 @@ def _new_canvas(width: int, height: int) -> Image.Image:
     return Image.new("RGBA", (width * SCALE, height * SCALE), (0, 0, 0, 0))
 
 
+def _remove_tiny_components(image: Image.Image, min_area: int = 3) -> None:
+    """Удалить одиночные пиксели и мелкие оторванные островки альфы."""
+    width, height = image.size
+    pixels = image.load()
+    visited: set[tuple[int, int]] = set()
+    for y in range(height):
+        for x in range(width):
+            if (x, y) in visited or pixels[x, y][3] == 0:
+                continue
+            stack = [(x, y)]
+            visited.add((x, y))
+            component: list[tuple[int, int]] = []
+            while stack:
+                cx, cy = stack.pop()
+                component.append((cx, cy))
+                for dx in (-1, 0, 1):
+                    for dy in (-1, 0, 1):
+                        if dx == 0 and dy == 0:
+                            continue
+                        nx, ny = cx + dx, cy + dy
+                        if not (0 <= nx < width and 0 <= ny < height):
+                            continue
+                        if (nx, ny) in visited or pixels[nx, ny][3] == 0:
+                            continue
+                        visited.add((nx, ny))
+                        stack.append((nx, ny))
+            if len(component) < min_area:
+                for cx, cy in component:
+                    pixels[cx, cy] = (0, 0, 0, 0)
+
+
+def _resize_clean(image: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """Уменьшить RGBA через премультиплицированную альфу и очистить края."""
+    premultiplied = image.convert("RGBa")
+    result = premultiplied.resize(size, Image.Resampling.LANCZOS).convert("RGBA")
+    pixels = result.load()
+    width, height = result.size
+    for y in range(height):
+        for x in range(width):
+            r, g, b, a = pixels[x, y]
+            if a < 16:
+                pixels[x, y] = (0, 0, 0, 0)
+    _remove_tiny_components(result)
+    return result
+
+
 def _finish(image: Image.Image, size: tuple[int, int]) -> Image.Image:
-    return image.resize(size, Image.Resampling.LANCZOS)
+    return _resize_clean(image, size)
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +227,7 @@ def _fish_capelin(p: Pen) -> None:
     _base_fish(p, c, tail_size=0.9, body_box=(34, 36, 134, 64),
                eye_x=115, eye_y=46, mouth_x=132, mouth_y=52)
     # Боковая светлая полоска.
-    p.line([(50, 51), (106, 51)], fill="#F7FCFF", width=2.2)
+    p.ellipse((50, 48, 106, 54), fill="#F7FCFF", outline="")
     p.polygon([(74, 58), (88, 73), (98, 59)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
 
@@ -191,7 +237,7 @@ def _fish_anchovy(p: Pen) -> None:
                eye_x=115, eye_y=45, mouth_x=133, mouth_y=52)
     # Яркая серебристая полоса вдоль тела.
     p.ellipse((44, 47, 124, 54), fill="#F6FDFF", outline="")
-    p.ellipse((42, 35, 120, 43), fill=c["back"], outline="")
+    p.ellipse((50, 39, 114, 46), fill=c["back"], outline="")
     _draw_eye(p, 115, 45)
     p.polygon([(72, 59), (86, 75), (98, 60)], fill=c["fin"], outline=OUTLINE, width=1.8)
 
@@ -200,7 +246,7 @@ def _fish_herring(p: Pen) -> None:
     c = FISH_COLORS["herring"]
     _base_fish(p, c, tail_size=1.05, body_box=(28, 32, 138, 68),
                eye_x=117, eye_y=45, mouth_x=135, mouth_y=52)
-    p.ellipse((30, 32, 136, 48), fill=c["back"], outline="")
+    p.ellipse((46, 37, 120, 49), fill=c["back"], outline="")
     p.ellipse((46, 56, 122, 66), fill=c["belly"], outline="")
     for x, y in ((60, 42), (74, 40), (90, 41), (104, 43)):
         p.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#3F6B7C", outline="")
@@ -212,11 +258,11 @@ def _fish_mackerel(p: Pen) -> None:
     c = FISH_COLORS["mackerel"]
     _base_fish(p, c, tail_size=1.0, body_box=(28, 32, 136, 68),
                eye_x=116, eye_y=45, mouth_x=134, mouth_y=52)
-    p.ellipse((30, 32, 134, 48), fill=c["back"], outline="")
+    p.ellipse((46, 37, 120, 50), fill=c["back"], outline="")
     # Тёмные полосы на спине.
-    for x in (50, 62, 74, 86, 98, 110):
+    for x in (58, 70, 82, 94, 106):
         p.polygon(
-            [(x, 34), (x + 6, 34), (x - 2, 51), (x - 8, 51)],
+            [(x, 40), (x + 6, 40), (x - 1, 54), (x - 7, 54)],
             fill="#1F5A5C", outline="",
         )
     p.ellipse((44, 55, 122, 66), fill=c["belly"], outline="")
@@ -228,7 +274,7 @@ def _fish_sprat(p: Pen) -> None:
     c = FISH_COLORS["sprat"]
     _base_fish(p, c, tail_size=0.85, body_box=(36, 38, 132, 62),
                eye_x=115, eye_y=46, mouth_x=131, mouth_y=52)
-    p.ellipse((38, 38, 130, 49), fill=c["back"], outline="")
+    p.ellipse((50, 41, 118, 51), fill=c["back"], outline="")
     p.ellipse((48, 54, 120, 62), fill=c["belly"], outline="")
     # Тёмные точки у жабр.
     for y in (45, 50, 55):
@@ -241,7 +287,7 @@ def _fish_salmon(p: Pen) -> None:
     c = FISH_COLORS["salmon"]
     _base_fish(p, c, tail_size=1.05, body_box=(26, 32, 136, 68),
                eye_x=116, eye_y=45, mouth_x=134, mouth_y=52)
-    p.ellipse((28, 32, 134, 47), fill=c["back"], outline="")
+    p.ellipse((46, 37, 120, 49), fill=c["back"], outline="")
     p.ellipse((42, 56, 122, 66), fill=c["belly"], outline="")
     for x, y in ((56, 40), (70, 38), (86, 41), (102, 39), (116, 43)):
         p.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#8E3F3A", outline="")
@@ -257,7 +303,7 @@ def _fish_tuna(p: Pen) -> None:
         p.polygon([(x, 65), (x + 7, 76), (x + 12, 64)], fill=c["fin"], outline=OUTLINE, width=1.4)
     _base_fish(p, c, tail_size=1.12, body_box=(26, 31, 134, 69),
                eye_x=115, eye_y=45, mouth_x=132, mouth_y=53)
-    p.ellipse((28, 31, 132, 46), fill=c["back"], outline="")
+    p.ellipse((46, 37, 118, 49), fill=c["back"], outline="")
     p.ellipse((40, 56, 122, 67), fill=c["belly"], outline="")
     _draw_eye(p, 115, 45)
     p.polygon([(60, 33), (72, 16), (94, 34)], fill=c["fin"], outline=OUTLINE, width=2.0)
@@ -271,18 +317,13 @@ def _fish_goldfish(p: Pen) -> None:
         [(40, 50), (10, 18), (24, 43), (6, 50), (25, 55), (10, 82), (42, 59)],
         fill=c["tail"], outline=OUTLINE, width=2.4,
     )
-    p.line([(34, 50), (16, 34)], fill="#FFD36A", width=1.8)
-    p.line([(34, 52), (17, 67)], fill="#FFD36A", width=1.8)
     # Верхний и боковой плавники.
     p.polygon([(62, 34), (78, 13), (94, 34)], fill=c["fin"], outline=OUTLINE, width=2.2)
     p.polygon([(78, 60), (93, 80), (104, 60)], fill=c["fin"], outline=OUTLINE, width=2.0)
     # Тело.
     p.ellipse((34, 32, 128, 68), fill=c["body"], outline=OUTLINE, width=2.8)
     p.ellipse((46, 53, 118, 65), fill=c["belly"], outline="")
-    p.ellipse((48, 34, 112, 44), fill=c["back"], outline="")
-    # Чешуйки.
-    for x, y in ((58, 50), (70, 47), (82, 50), (94, 47)):
-        p.line([(x, y - 3), (x + 4, y), (x, y + 3)], fill="#E09A1B", width=1.3)
+    p.ellipse((54, 37, 106, 46), fill=c["back"], outline="")
     _draw_eye(p, 108, 45, outline="#6E4700")
     _draw_mouth(p, 126, 52, outline="#6E4700")
     # Блеск.
@@ -312,7 +353,7 @@ def render_fish(species_id: str) -> Image.Image:
 
 
 def make_small(large: Image.Image) -> Image.Image:
-    resized = large.resize(SMALL_FISH_SIZE, Image.Resampling.LANCZOS)
+    resized = _resize_clean(large, SMALL_FISH_SIZE)
     canvas = Image.new("RGBA", FISH_SMALL_SIZE, (0, 0, 0, 0))
     x = (FISH_SMALL_SIZE[0] - SMALL_FISH_SIZE[0]) // 2
     y = (FISH_SMALL_SIZE[1] - SMALL_FISH_SIZE[1]) // 2
@@ -332,60 +373,7 @@ def make_gray(small: Image.Image) -> Image.Image:
 # Пингвин
 # ---------------------------------------------------------------------------
 
-BODY = "#6F7E90"
-BODY_DARK = "#5D6C7E"
-OUTLINE_DARK = "#2C333C"
-CREAM = "#F4EFE5"
-ORANGE = "#F5A623"
-ORANGE_DARK = "#9A6114"
-PINK = "#F2A6A4"
-EYE = "#262B33"
-
-
-def render_penguin() -> Image.Image:
-    image = _new_canvas(*PENGUIN_SIZE)
-    p = Pen(image)
-
-    # Лапы (позади тела).
-    p.ellipse((64, 220, 112, 246), fill=ORANGE, outline=ORANGE_DARK, width=3.5)
-    p.ellipse((128, 220, 176, 246), fill=ORANGE, outline=ORANGE_DARK, width=3.5)
-    for x1, x2 in ((78, 78), (94, 94), (142, 142), (158, 158)):
-        p.line([(x1, 238), (x2 - 4, 243)], fill=ORANGE_DARK, width=2.0)
-
-    # Ласты.
-    p.polygon(
-        [(62, 130), (38, 150), (26, 186), (42, 204), (62, 188), (74, 156)],
-        fill=BODY_DARK, outline=OUTLINE_DARK, width=4.0,
-    )
-    p.polygon(
-        [(178, 130), (202, 150), (214, 186), (198, 204), (178, 188), (166, 156)],
-        fill=BODY_DARK, outline=OUTLINE_DARK, width=4.0,
-    )
-
-    # Тело.
-    p.ellipse((42, 22, 198, 238), fill=BODY, outline=OUTLINE_DARK, width=5.0)
-    # Мягкий блик на макушке.
-    p.ellipse((74, 38, 130, 88), fill="#7D8C9E", outline="")
-
-    # Светлые мордочка и живот.
-    p.ellipse((66, 72, 174, 154), fill=CREAM, outline="")
-    p.ellipse((84, 128, 156, 232), fill=CREAM, outline="")
-
-    # Щёки.
-    p.ellipse((74, 128, 94, 141), fill=PINK, outline="")
-    p.ellipse((146, 128, 166, 141), fill=PINK, outline="")
-
-    # Глаза.
-    p.ellipse((90, 110, 106, 126), fill=EYE, outline="")
-    p.ellipse((134, 110, 150, 126), fill=EYE, outline="")
-    p.ellipse((94, 113, 99, 118), fill="#FFFFFF", outline="")
-    p.ellipse((138, 113, 143, 118), fill="#FFFFFF", outline="")
-
-    # Клюв.
-    p.ellipse((102, 127, 138, 147), fill=ORANGE, outline=ORANGE_DARK, width=3.0)
-    p.line([(110, 138), (130, 138)], fill=ORANGE_DARK, width=2.0)
-
-    return _finish(image, PENGUIN_SIZE)
+# Пингвин не перерисовывается: build_all копирует dark-pingvi.png в penguin.png.
 
 
 # ---------------------------------------------------------------------------
@@ -397,8 +385,11 @@ def build_all(assets_dir: Path = ASSETS_DIR) -> list[Path]:
     fish_dir.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
 
+    penguin_src = assets_dir / "dark-pingvi.png"
+    if not penguin_src.is_file():
+        raise FileNotFoundError(f"Нет референса пингвина: {penguin_src}")
     penguin_path = assets_dir / "penguin.png"
-    render_penguin().save(penguin_path, format="PNG")
+    penguin_path.write_bytes(penguin_src.read_bytes())
     saved.append(penguin_path)
 
     for species in FISH_POOL:
@@ -418,7 +409,7 @@ def build_all(assets_dir: Path = ASSETS_DIR) -> list[Path]:
 
 def main() -> None:
     saved = build_all()
-    print(f"Готово: {len(saved)} PNG в {ASSETS_DIR}")
+    print(f"Готово: 24 PNG рыб и penguin.png (копия dark-pingvi.png) в {ASSETS_DIR}")
 
 
 if __name__ == "__main__":

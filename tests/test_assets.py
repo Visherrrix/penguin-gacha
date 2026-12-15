@@ -67,6 +67,13 @@ class PngContractTests(unittest.TestCase):
         self.assertNotIn("blue-pingvi.png", expected_names)
         self.assertNotIn("dark-pingvi.png", expected_names)
 
+    def test_penguin_is_exact_byte_copy_of_dark_reference(self):
+        self.assertEqual(
+            (ASSETS_DIR / "penguin.png").read_bytes(),
+            (ASSETS_DIR / "dark-pingvi.png").read_bytes(),
+        )
+        self.assertEqual((ASSETS_DIR / "penguin.png").stat().st_size, 40169)
+
     def test_no_pillow_imports_in_app_or_tests(self):
         pattern = re.compile(r"^\s*(?:import\s+PIL\b|from\s+PIL\b)")
         for folder in (PROJECT_ROOT / "penguin_gacha", PROJECT_ROOT / "tests"):

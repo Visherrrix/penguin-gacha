@@ -4,17 +4,10 @@ import time
 import tkinter as tk
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 from penguin_gacha.assets import ArtAssetError, load_assets
 from penguin_gacha.gacha import FISH_POOL, Gacha, GameState
-from penguin_gacha.inventory import (
-    INVENTORY_HEIGHT,
-    INVENTORY_WIDTH,
-    inventory_position,
-    work_area_for_window,
-)
 from penguin_gacha.storage import (
     CORRUPT_WARNING,
     SAVE_ERROR_MESSAGE,
@@ -26,7 +19,6 @@ from penguin_gacha.ui import (
     GachaApp,
     main,
 )
-from tests._gui import hidden_root, hide_window
 
 
 class FixedRng:
@@ -90,7 +82,7 @@ class UiTests(unittest.TestCase):
             time.sleep(0.005)
         self.root.update()
 
-    def test_initial_state_and_main_screen_layout(self):
+    def test_initial_state_main_layout_and_penguin_position(self):
         app = self._make_app(0.0)
         self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 0")
         self.assertEqual(self._text(app.canvas, "result_name"), "Пока пусто")
@@ -99,17 +91,31 @@ class UiTests(unittest.TestCase):
         )
         self.assertEqual(app.roll_button.cget("text"), "Поймать рыбу")
         self.assertEqual(app.inventory_button.cget("text"), "Инвентарь")
-        self.assertTrue(app.canvas.find_withtag("penguin"))
+        self.assertEqual(app.art.penguin.width(), 238)
+        self.assertEqual(app.art.penguin.height(), 250)
+
+        bbox = app.canvas.bbox("penguin")
+        self.assertIsNotNone(bbox)
+        left, top, right, bottom = bbox
+        self.assertAlmostEqual((left + right) / 2, 280, delta=1)
+        self.assertAlmostEqual(top, 192, delta=2)
+        self.assertAlmostEqual(bottom, 442, delta=2)
+        self.assertGreaterEqual(bottom, 414)
+        self.assertLessEqual(bottom, 452)
+        self.assertLess(bottom, 487)  # не перекрывает кнопку «Поймать рыбу»
+
         self.assertEqual(app.canvas.find_withtag("speech"), ())
         self.assertEqual(app.canvas.find_withtag("dropped_fish"), ())
-        # Постоянного списка видов на главном экране нет.
         self.assertEqual(app.canvas.find_withtag("count_capelin"), ())
         self.assertEqual(app.canvas.find_withtag("count_goldfish"), ())
         self.assertEqual(str(app.roll_button.cget("state")), "normal")
         self.assertEqual(str(app.inventory_button.cget("state")), "normal")
+        self.assertFalse(app._drawer.visible)
+        self.assertEqual(
+            [w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel)], [],
+        )
         self.assertFalse(self.save_path.exists())
         self.assertFalse(self.save_path.parent.exists())
-        self.assertFalse(app._inventory.exists)
 
     def test_roll_updates_result_collection_and_reaction(self):
         app = self._make_app(0.97, 0.25, 0.0)
@@ -162,11 +168,12 @@ class UiTests(unittest.TestCase):
         start_bbox = app.canvas.bbox("dropped_fish")
         self.assertIsNotNone(start_bbox)
         self.assertLess(start_bbox[1], 100)
+        self.assertAlmostEqual((start_bbox[1] + start_bbox[3]) / 2, 92, delta=2)
         self.assertEqual(self._fish_image_name(app.canvas), str(self.art.fish_large["capelin"]))
 
         app.roll()  # прямой повторный вызов во время анимации игнорируется
-        app.open_inventory()  # инвентарь во время анимации не открывается
-        self.assertFalse(app._inventory.exists)
+        app.open_inventory()  # шторка во время анимации не открывается
+        self.assertFalse(app._drawer.visible)
 
         saw_waiting_frame = False
         deadline = started + 3.0
@@ -190,26 +197,27 @@ class UiTests(unittest.TestCase):
 
         end_bbox = app.canvas.bbox("dropped_fish")
         self.assertIsNotNone(end_bbox)
-        self.assertGreater(end_bbox[3], FISH_END_Y)
-        self.assertLess(end_bbox[3], FISH_END_Y + 60)
+        self.assertAlmostEqual((end_bbox[0] + end_bbox[2]) / 2, 280, delta=1)
+        self.assertAlmostEqual((end_bbox[1] + end_bbox[3]) / 2, 381, delta=2)
         self.assertGreater(end_bbox[1], start_bbox[1] + 200)
 
     def test_new_roll_replaces_previous_fish(self):
         app = self._make_app(0.0, 0.0)
         app.roll()
-        first_count = len(app.canvas.find_withtag("dropped_fish"))
-        self.assertEqual(first_count, 1)
+        self.assertEqual(len(app.canvas.find_withtag("dropped_fish")), 1)
         app.roll()
         self.assertEqual(len(app.canvas.find_withtag("dropped_fish")), 1)
         self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 2")
 
-    def test_instant_roll_places_fish_at_end(self):
+    def test_instant_roll_places_fish_at_spec_point(self):
         app = self._make_app(0.0, animate=False)
         app.roll()
+        self.assertEqual(FISH_END_Y, 381)
         bbox = app.canvas.bbox("dropped_fish")
         self.assertIsNotNone(bbox)
-        self.assertGreater(bbox[3], FISH_END_Y)
-        self.assertLess(bbox[3], FISH_END_Y + 60)
+        self.assertAlmostEqual((bbox[0] + bbox[2]) / 2, 280, delta=1)
+        self.assertAlmostEqual((bbox[1] + bbox[3]) / 2, 381, delta=2)
+        self.assertLess(bbox[3], 487)
         self.assertEqual(self._fish_image_name(app.canvas), str(self.art.fish_large["capelin"]))
 
     def test_animation_disables_buttons_then_enables(self):
@@ -218,7 +226,7 @@ class UiTests(unittest.TestCase):
         app.roll_button.invoke()
         self.assertEqual(str(app.roll_button.cget("state")), "disabled")
         self.assertEqual(str(app.inventory_button.cget("state")), "disabled")
-        app.roll_button.invoke()  # клик во время анимации игнорируется
+        app.roll_button.invoke()
 
         self._wait_until_normal(app)
 
@@ -230,7 +238,7 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self._fish_image_name(app.canvas), str(self.art.fish_large["goldfish"]))
         bbox = app.canvas.bbox("dropped_fish")
         self.assertIsNotNone(bbox)
-        self.assertGreater(bbox[3], FISH_END_Y - 10)
+        self.assertAlmostEqual((bbox[1] + bbox[3]) / 2, 381, delta=2)
 
     def test_click_after_animation_adds_second_fish(self):
         app = self._make_app(0.0, 0.97, animate=True, animation_ms=40, frame_ms=10)
@@ -248,38 +256,109 @@ class UiTests(unittest.TestCase):
         self.assertEqual(self._text(app.canvas, "reaction"), "Золотая рыбка! Удача!")
         self.assertEqual(self._fish_image_name(app.canvas), str(self.art.fish_large["goldfish"]))
 
-    def test_inventory_opens_by_button_updates_on_roll_and_stays_single(self):
-        app = self._make_app(0.0, 0.0, 0.0)
-        self.assertFalse(app._inventory.exists)
-
+    def test_inventory_opens_as_inline_drawer_blocks_main_and_closes(self):
+        app = self._make_app(0.0, animate=False)
         app.inventory_button.invoke()
         self.root.update_idletasks()
-        inventory = app._inventory
-        self.assertTrue(inventory.exists)
-        window = inventory.window
-        self.assertEqual(window.title(), "Инвентарь")
-        self.assertEqual(self._text(inventory.canvas, "inventory_title"), "Инвентарь")
-        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 0")
-        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×0")
-        self.assertEqual(inventory.canvas.itemcget("thumb_capelin", "image"),
-                         str(self.art.fish_small_gray["capelin"]))
 
-        app.inventory_button.invoke()  # повторное нажатие не создаёт второе окно
-        self.root.update_idletasks()
-        self.assertIs(app._inventory.window, window)
+        drawer = app._drawer
+        self.assertTrue(drawer.visible)
+        self.assertIsInstance(drawer.canvas, tk.Canvas)
+        self.assertIs(drawer.canvas.master, app.root)
+        self.assertEqual(drawer.canvas.winfo_manager(), "place")
+        place = drawer.canvas.place_info()
+        self.assertEqual((int(place["x"]), int(place["y"])), (0, 0))
+        self.assertEqual((int(place["width"]), int(place["height"])), (800, 560))
+        self.assertEqual(
+            [w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel)], [],
+        )
+        self.assertEqual(drawer.close_button.cget("text"), "Закрыть")
+        self.assertFalse(hasattr(drawer, "minimize_button"))
+        self.assertEqual(
+            sorted(w.cget("text") for w in (app.roll_button, app.inventory_button, drawer.close_button)),
+            sorted(["Поймать рыбу", "Инвентарь", "Закрыть"]),
+        )
+        self.assertEqual(str(app.roll_button.cget("state")), "disabled")
+        self.assertEqual(str(app.inventory_button.cget("state")), "disabled")
+        self.assertEqual(self._text(drawer.canvas, "inventory_title"), "Инвентарь")
+        self.assertEqual(self._text(drawer.canvas, "inventory_total"), "Всего круток: 0")
+        self.assertEqual(self._text(drawer.canvas, "count_capelin"), "×0")
 
+        # Пока шторка открыта, крутка недоступна.
         app.roll_button.invoke()
+        app.roll()
+        self.assertEqual(app.gacha.collection.total_rolls, 0)
+        self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 0")
+        app.open_inventory()
+        self.assertIs(app._drawer.canvas, drawer.canvas)
+        self.assertEqual(
+            len([w for w in app.root.winfo_children() if isinstance(w, tk.Canvas)]), 2,
+        )
+
+        drawer.close_button.invoke()
         self.root.update_idletasks()
-        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 1")
-        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×1")
-        self.assertEqual(inventory.canvas.itemcget("thumb_capelin", "image"),
+        self.assertFalse(drawer.visible)
+        self.assertEqual(str(app.roll_button.cget("state")), "normal")
+        self.assertEqual(str(app.inventory_button.cget("state")), "normal")
+        self.assertEqual(drawer.canvas.winfo_manager(), "")
+
+    def test_drawer_reopen_shows_latest_counts_and_first_catch(self):
+        app = self._make_app(0.0, 0.0, 0.0, animate=False)
+        app.inventory_button.invoke()
+        app._drawer.close_button.invoke()
+        self.root.update_idletasks()
+        self.assertFalse(app._drawer.visible)
+
+        for _ in range(3):
+            app.roll_button.invoke()
+        app.inventory_button.invoke()
+        self.root.update_idletasks()
+
+        drawer = app._drawer
+        canvas = drawer.canvas
+        self.assertTrue(drawer.visible)
+        self.assertEqual(self._text(canvas, "inventory_total"), "Всего круток: 3")
+        self.assertEqual(self._text(canvas, "count_capelin"), "×3")
+        self.assertEqual(self._text(canvas, "count_tuna"), "×0")
+        self.assertEqual(canvas.itemcget("thumb_capelin", "image"),
                          str(self.art.fish_small["capelin"]))
+        self.assertEqual(canvas.itemcget("thumb_tuna", "image"),
+                         str(self.art.fish_small_gray["tuna"]))
 
-        app.roll_button.invoke()
-        app.roll_button.invoke()
+        drawer.close_button.invoke()
         self.root.update_idletasks()
-        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 3")
-        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×3")
+        self.assertFalse(drawer.visible)
+        self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 3")
+
+    def test_drawer_slides_from_right_to_left_and_blocks_during_animation(self):
+        app = self._make_app(0.0, animate=True, animation_ms=40, frame_ms=10)
+        app.roll_button.invoke()
+        app.open_inventory()  # во время анимации крутки шторка не открывается
+        self.assertFalse(app._drawer.visible)
+        self._wait_until_normal(app)
+
+        started = time.monotonic()
+        app.open_inventory()
+        drawer = app._drawer
+        self.assertTrue(drawer.visible)
+        self.assertGreater(drawer.offset, 700)
+
+        deadline = started + 2.0
+        while time.monotonic() < deadline and drawer.offset > 0:
+            self.root.update()
+            time.sleep(0.005)
+        elapsed = time.monotonic() - started
+        self.root.update_idletasks()
+
+        self.assertEqual(drawer.offset, 0.0)
+        self.assertEqual(int(drawer.canvas.place_info()["x"]), 0)
+        self.assertGreaterEqual(elapsed, 0.12)
+        self.assertLess(elapsed, 0.8)
+        self.assertEqual(self._text(drawer.canvas, "inventory_total"), "Всего круток: 1")
+        drawer.close_button.invoke()
+        self.root.update_idletasks()
+        self.assertFalse(drawer.visible)
+        self.assertEqual(str(app.roll_button.cget("state")), "normal")
 
     def test_restores_saved_progress_and_last_fish_without_animation(self):
         counts = zero_counts()
@@ -304,17 +383,20 @@ class UiTests(unittest.TestCase):
 
         bbox = app.canvas.bbox("dropped_fish")
         self.assertIsNotNone(bbox)
-        self.assertGreater(bbox[3], FISH_END_Y)
-        self.assertLess(bbox[3], FISH_END_Y + 60)
+        self.assertAlmostEqual((bbox[0] + bbox[2]) / 2, 280, delta=1)
+        self.assertAlmostEqual((bbox[1] + bbox[3]) / 2, 381, delta=2)
         self.assertEqual(self.save_path.read_text(encoding="utf-8"), saved_text)
 
         app.inventory_button.invoke()
         self.root.update_idletasks()
-        inventory = app._inventory
-        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 5")
-        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×4")
-        self.assertEqual(self._text(inventory.canvas, "count_goldfish"), "×1")
-        self.assertEqual(self._text(inventory.canvas, "count_tuna"), "×0")
+        drawer = app._drawer
+        self.assertEqual(self._text(drawer.canvas, "inventory_total"), "Всего круток: 5")
+        self.assertEqual(self._text(drawer.canvas, "count_capelin"), "×4")
+        self.assertEqual(self._text(drawer.canvas, "count_goldfish"), "×1")
+        self.assertEqual(self._text(drawer.canvas, "count_tuna"), "×0")
+        drawer.close_button.invoke()
+        self.root.update_idletasks()
+        self.assertFalse(drawer.visible)
 
     def test_restores_empty_save_as_fresh_state(self):
         self.store.save(GameState(total_rolls=0, counts=zero_counts(), last_fish=None))
@@ -377,6 +459,21 @@ class UiTests(unittest.TestCase):
         with self.assertRaises(tk.TclError):
             self.root.winfo_exists()
 
+    def test_close_with_drawer_open_saves_and_closes(self):
+        app = self._make_app(0.0, autosave_interval_ms=10000)
+        app.roll_button.invoke()
+        self.assertEqual(self.store.load().state.total_rolls, 1)
+        app.inventory_button.invoke()
+        self.root.update_idletasks()
+        self.assertTrue(app._drawer.visible)
+        app.close()
+        saved = self.store.load().state
+        self.assertEqual(saved.total_rolls, 1)
+        self.assertEqual(saved.last_fish, "capelin")
+        self.assertFalse(app._drawer.visible)
+        with self.assertRaises(tk.TclError):
+            self.root.winfo_exists()
+
     def test_window_close_protocol_flushes_pending_changes(self):
         app = self._make_app(0.0, 0.97, autosave_interval_ms=10000)
         app.roll_button.invoke()
@@ -412,7 +509,7 @@ class UiTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(str(app.roll_button.cget("state")), "normal")
 
-        app.roll_button.invoke()  # вторая крутка, анимация ещё идёт
+        app.roll_button.invoke()
         self.assertEqual(str(app.roll_button.cget("state")), "disabled")
         self.assertEqual(self.store.load().state.total_rolls, 1)
 
@@ -444,39 +541,6 @@ class UiTests(unittest.TestCase):
         self.assertEqual(AUTOSAVE_INTERVAL_MS, 3000)
         app = self._make_app(0.0)
         self.assertEqual(app._autosaver._interval, 3.0)
-
-    def test_close_inventory_during_animation_is_safe(self):
-        app = self._make_app(0.97, animate=True, animation_ms=40, frame_ms=10)
-        app.inventory_button.invoke()
-        inventory = app._inventory
-        self.assertTrue(inventory.exists)
-
-        app.roll_button.invoke()
-        self.assertEqual(str(app.roll_button.cget("state")), "disabled")
-        inventory.close_button.invoke()
-        self.assertFalse(inventory.exists)
-
-        self._wait_until_normal(app)
-        self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 1")
-        self.assertEqual(self._text(app.canvas, "reaction"), "Золотая рыбка! Удача!")
-        self.assertFalse(inventory.exists)
-
-    def test_minimized_inventory_updates_after_animation_and_restore(self):
-        app = self._make_app(0.0, animate=True, animation_ms=40, frame_ms=10)
-        app.inventory_button.invoke()
-        inventory = app._inventory
-        inventory.minimize_button.invoke()
-
-        app.roll_button.invoke()
-        self._wait_until_normal(app)
-
-        app.inventory_button.invoke()
-        self.root.update_idletasks()
-        self.assertTrue(inventory.exists)
-        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 1")
-        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×1")
-        self.assertEqual(inventory.canvas.itemcget("thumb_capelin", "image"),
-                         str(self.art.fish_small["capelin"]))
 
     def test_close_without_changes_creates_no_save(self):
         app = self._make_app(0.0)
@@ -542,260 +606,25 @@ class UiTests(unittest.TestCase):
         ) as save_mock, mock.patch(
             "penguin_gacha.ui.messagebox.showwarning",
         ) as warn:
-            app = self._make_app(
-                0.0, 0.0, 0.0, autosave_interval_ms=50,
-            )
+            app = self._make_app(0.0, 0.0, 0.0, autosave_interval_ms=50)
 
-            app.roll_button.invoke()  # ошибка -> окно
+            app.roll_button.invoke()
             self.assertEqual(warn.call_count, 1)
             self.assertTrue(app._autosaver.dirty)
 
             failing["on"] = False
             time.sleep(0.06)
-            app.roll_button.invoke()  # успешная запись после паузы
+            app.roll_button.invoke()
             self.assertFalse(app._autosaver.dirty)
             self.assertEqual(save_mock.call_count, 2)
             self.assertEqual(warn.call_count, 1)
 
             failing["on"] = True
             time.sleep(0.06)
-            app.roll_button.invoke()  # новая серия ошибок -> новое окно
+            app.roll_button.invoke()
             self.assertEqual(save_mock.call_count, 3)
             self.assertEqual(warn.call_count, 2)
             self.assertTrue(app._autosaver.dirty)
-
-
-class MappedUiTests(unittest.TestCase):
-    """Тесты видимого окна инвентаря: окна скрыты (alpha=0) и на втором мониторе."""
-
-    def setUp(self) -> None:
-        self._tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self._tmp.cleanup)
-        self.save_path = Path(self._tmp.name) / "saves" / "save.json"
-        self.store = SaveStore(self.save_path)
-        self.root = hidden_root()
-        self.addCleanup(self._destroy)
-        self.art = load_assets(self.root)
-        self.app = GachaApp(
-            self.root, gacha=Gacha(FixedRng(0.0, 0.97, 0.25)),
-            store=self.store, animate=False, art=self.art,
-        )
-        self.root.update()
-
-    def _destroy(self) -> None:
-        try:
-            self.app.close()
-        except Exception:
-            pass
-        try:
-            self.root.destroy()
-        except tk.TclError:
-            pass
-
-    def _open_inventory(self):
-        self.app.inventory_button.invoke()
-        window = self.app._inventory.window
-        hide_window(window)
-        self.root.update()
-        return window
-
-    def _text(self, tag):
-        canvas = self.app._inventory.canvas
-        items = canvas.find_withtag(tag)
-        self.assertTrue(items)
-        return str(canvas.itemcget(items[0], "text"))
-
-    def test_inventory_opens_minimizes_restores_and_closes(self):
-        app = self.app
-        self.assertFalse(app._inventory.exists)
-
-        window = self._open_inventory()
-        inventory = app._inventory
-        self.assertTrue(inventory.visible)
-        self.assertEqual(window.title(), "Инвентарь")
-        self.assertEqual(
-            tuple(bool(v) for v in window.resizable()), (False, False),
-        )
-        self.assertFalse(bool(window.wm_overrideredirect()))
-
-        app.inventory_button.invoke()  # повторное нажатие: то же окно
-        hide_window(window)
-        self.root.update()
-        self.assertIs(inventory.window, window)
-        self.assertEqual(
-            len([w for w in app.root.winfo_children() if isinstance(w, tk.Toplevel)]),
-            1,
-        )
-
-        inventory.minimize_button.invoke()
-        self.root.update()
-        self.assertTrue(inventory.exists)
-        self.assertFalse(inventory.visible)
-        self.assertEqual(window.state(), "withdrawn")
-
-        app.inventory_button.invoke()
-        hide_window(window)
-        self.root.update()
-        self.assertIs(inventory.window, window)
-        self.assertTrue(inventory.visible)
-        self.assertEqual(self._text("count_capelin"), "×0")
-
-        inventory.close_button.invoke()
-        self.root.update()
-        self.assertFalse(inventory.exists)
-        self.assertIsNone(inventory.window)
-
-        new_window = self._open_inventory()
-        self.assertTrue(inventory.exists)
-        self.assertIsNot(new_window, window)
-        self.assertTrue(inventory.visible)
-
-    def test_main_move_repositions_inventory_manual_position_kept_until_move(self):
-        app = self.app
-        window = self._open_inventory()
-
-        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
-        self.root.update()
-        app.inventory_button.invoke()  # видимое окно не сбрасывает ручную позицию
-        hide_window(window)
-        self.root.update()
-        self.assertTrue(window.geometry().endswith("+40+50"), msg=window.geometry())
-
-        root_x = self.root.winfo_rootx()
-        root_y = self.root.winfo_rooty()
-        self.root.geometry(f"800x560+{root_x + 120}+{root_y + 80}")
-        self.root.update()
-        self.root.update_idletasks()
-
-        expected_x, expected_y = inventory_position(
-            app._main_rect(), app._inventory.outer_size(),
-            work_area_for_window(self.root),
-        )
-        self.assertEqual(self._text("count_capelin"), "×0")
-        geometry = window.geometry()
-        self.assertTrue(
-            geometry.endswith(f"+{expected_x}+{expected_y}"),
-            msg=f"{geometry}, expected +{expected_x}+{expected_y}",
-        )
-
-    def test_inventory_outer_frame_is_8px_right_and_top_aligned_to_main(self):
-        from penguin_gacha.inventory import window_outer_rect
-
-        app = self.app
-        window = self._open_inventory()
-        main_outer = window_outer_rect(self.root)
-        inv_outer = window_outer_rect(window)
-        expected_x, expected_y = inventory_position(
-            main_outer, app._inventory.outer_size(),
-            work_area_for_window(self.root),
-        )
-        self.assertEqual(inv_outer[:2], (expected_x, expected_y))
-        if expected_x == main_outer[2] + 8:
-            self.assertEqual(inv_outer[0], main_outer[2] + 8)
-            self.assertEqual(inv_outer[1], main_outer[1])
-
-    def test_minimized_inventory_repositions_when_main_moved_then_restored(self):
-        app = self.app
-        window = self._open_inventory()
-        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
-        self.root.update()
-        app._inventory.minimize_button.invoke()
-        self.root.update()
-        self.assertFalse(app._inventory.visible)
-
-        root_x = self.root.winfo_rootx()
-        root_y = self.root.winfo_rooty()
-        self.root.geometry(f"800x560+{root_x + 120}+{root_y + 80}")
-        self.root.update()
-        self.root.update_idletasks()
-
-        app.inventory_button.invoke()
-        hide_window(window)
-        self.root.update()
-
-        expected_x, expected_y = inventory_position(
-            app._main_rect(), app._inventory.outer_size(),
-            work_area_for_window(self.root),
-        )
-        self.assertTrue(app._inventory.visible)
-        self.assertTrue(
-            window.geometry().endswith(f"+{expected_x}+{expected_y}"),
-            msg=window.geometry(),
-        )
-
-    def test_main_unmap_hides_inventory_and_map_restores(self):
-        app = self.app
-        window = self._open_inventory()
-        self.assertTrue(app._inventory.visible)
-
-        app._on_main_unmap(SimpleNamespace(widget=self.root))
-        self.root.update()
-        self.assertTrue(app._inventory.exists)
-        self.assertFalse(app._inventory.visible)
-        self.assertTrue(app._inventory_hidden_with_main)
-
-        app._on_main_map(SimpleNamespace(widget=self.root))
-        hide_window(window)
-        self.root.update()
-        self.assertTrue(app._inventory.visible)
-        self.assertIs(app._inventory.window, window)
-        self.assertFalse(app._inventory_hidden_with_main)
-
-    def test_separately_minimized_inventory_stays_hidden_after_main_map(self):
-        app = self.app
-        window = self._open_inventory()
-        app._inventory.minimize_button.invoke()
-        self.root.update()
-        self.assertFalse(app._inventory.visible)
-
-        app._on_main_unmap(SimpleNamespace(widget=self.root))
-        app._on_main_map(SimpleNamespace(widget=self.root))
-        self.root.update()
-        self.assertTrue(app._inventory.exists)
-        self.assertFalse(app._inventory.visible)
-        self.assertFalse(app._inventory_hidden_with_main)
-        self.assertEqual(window.state(), "withdrawn")
-
-    def test_popup_hides_inventory_and_restores_same_position(self):
-        app = self.app
-        window = self._open_inventory()
-        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
-        self.root.update()
-
-        states_at_popup: list[bool] = []
-
-        def fake_warning(title, message, parent=None):
-            states_at_popup.append(app._inventory.visible)
-
-        with mock.patch.object(
-            self.store, "save", side_effect=OSError("disk"),
-        ), mock.patch(
-            "penguin_gacha.ui.messagebox.showwarning", side_effect=fake_warning,
-        ) as warn:
-            app.roll_button.invoke()
-            hide_window(window)
-            self.root.update()
-
-        self.assertEqual(warn.call_count, 1)
-        self.assertEqual(len(states_at_popup), 1)
-        self.assertFalse(states_at_popup[0], "на время окна инвентарь должен быть скрыт")
-        self.assertTrue(app._inventory.exists)
-        self.assertTrue(app._inventory.visible)
-        self.assertIs(app._inventory.window, window)
-        self.assertTrue(window.geometry().endswith("+40+50"), msg=window.geometry())
-        self.assertEqual(self._text("count_capelin"), "×1")
-        self.assertEqual(self._text("inventory_total"), "Всего круток: 1")
-
-    def test_close_main_closes_inventory_window(self):
-        app = self.app
-        window = self._open_inventory()
-        self.assertTrue(window.winfo_exists())
-        app.close()
-        with self.assertRaises(tk.TclError):
-            window.winfo_exists()
-        self.assertFalse(app._inventory.exists)
-        with self.assertRaises(tk.TclError):
-            self.root.winfo_exists()
 
 
 class MainStartupTests(unittest.TestCase):

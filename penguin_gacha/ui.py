@@ -14,11 +14,7 @@ from .gacha import (
     FishSpecies,
     Gacha,
 )
-from .inventory import (
-    InventoryWindow,
-    window_outer_rect,
-    work_area_for_window,
-)
+from .inventory import InventoryDrawer
 from .storage import (
     SAVE_ERROR_MESSAGE,
     AutoSaver,
@@ -29,10 +25,10 @@ WINDOW_W = 800
 WINDOW_H = 560
 SCENE_W = 560
 
-PENGUIN_CENTER = (280, 292)
+PENGUIN_CENTER = (280, 317)
 FISH_X = 280
 FISH_START_Y = 92
-FISH_END_Y = 356
+FISH_END_Y = 381
 AUTOSAVE_INTERVAL_MS = 3000
 
 FONT = "Segoe UI"
@@ -106,11 +102,11 @@ class GachaApp:
         self._pending_species: FishSpecies | None = None
         self._fish_tag = "dropped_fish"
         self._speech_tag = "speech"
-        self._last_main_xy: tuple[int, int] | None = None
-        self._inventory_hidden_with_main = False
-        self._inventory_needs_reposition = False
 
-        self._inventory = InventoryWindow(self.root, self.art)
+        self._drawer = InventoryDrawer(
+            self.root, self.art, animate=self._animate,
+            on_close=self._on_inventory_closed,
+        )
         self._autosaver = AutoSaver(
             self._save_now,
             schedule=lambda delay_ms, callback: self.root.after(delay_ms, callback),
@@ -130,9 +126,6 @@ class GachaApp:
             self._show_empty_result()
 
         self.root.protocol("WM_DELETE_WINDOW", self.close)
-        self.root.bind("<Configure>", self._on_main_configure, add="+")
-        self.root.bind("<Unmap>", self._on_main_unmap, add="+")
-        self.root.bind("<Map>", self._on_main_map, add="+")
         if self._startup_warning:
             self._show_warning("Сохранение", self._startup_warning)
 
@@ -240,13 +233,6 @@ class GachaApp:
             "total_rolls", text=f"Всего круток: {collection.total_rolls}",
         )
 
-    def _refresh_inventory(self) -> None:
-        if self._inventory.exists:
-            self._inventory.update(
-                self.gacha.collection.counts(),
-                self.gacha.collection.total_rolls,
-            )
-
     def _clear_result_visuals(self) -> None:
         self.canvas.delete(self._fish_tag)
         self.canvas.delete(self._speech_tag)
@@ -296,74 +282,20 @@ class GachaApp:
                 fg=INVENTORY_DISABLED_FG, cursor="arrow",
             )
 
-    def _main_rect(self) -> tuple[int, int, int, int]:
-        return window_outer_rect(self.root)
-
     def open_inventory(self) -> None:
-        if self._animation_running:
+        if self._animation_running or self._drawer.visible:
             return
-        self._inventory_hidden_with_main = False
-        main_rect = self._main_rect()
-        work_area = work_area_for_window(self.root)
-        if self._inventory.exists and self._inventory_needs_reposition:
-            self._inventory.reposition(main_rect, work_area)
-        self._inventory_needs_reposition = False
-        self._inventory.open(
+        self._set_buttons_enabled(False)
+        self._drawer.open(
             self.gacha.collection.counts(),
             self.gacha.collection.total_rolls,
-            main_rect,
-            work_area,
         )
 
-    def _on_main_configure(self, event) -> None:
-        if event.widget is not self.root:
-            return
-        position = (self.root.winfo_rootx(), self.root.winfo_rooty())
-        if position == self._last_main_xy:
-            return
-        self._last_main_xy = position
-        if self._inventory.exists:
-            if self._inventory.visible:
-                self._inventory.reposition(self._main_rect(), work_area_for_window(self.root))
-            else:
-                self._inventory_needs_reposition = True
-
-    def _on_main_unmap(self, event) -> None:
-        if event.widget is not self.root:
-            return
-        if self._inventory.exists and self._inventory.visible:
-            self._inventory.hide()
-            self._inventory_hidden_with_main = True
-
-    def _on_main_map(self, event) -> None:
-        if event.widget is not self.root:
-            return
-        if self._inventory_hidden_with_main:
-            self._inventory_hidden_with_main = False
-            if self._inventory.exists:
-                if self._inventory_needs_reposition:
-                    self._inventory.reposition(
-                        self._main_rect(), work_area_for_window(self.root),
-                    )
-                    self._inventory_needs_reposition = False
-                self._inventory.show(
-                    self.gacha.collection.counts(),
-                    self.gacha.collection.total_rolls,
-                )
+    def _on_inventory_closed(self) -> None:
+        self._set_buttons_enabled(True)
 
     def _show_warning(self, title: str, message: str) -> None:
-        inventory = self._inventory
-        hide_inventory = inventory.exists and inventory.visible
-        if hide_inventory:
-            inventory.hide()
-        try:
-            messagebox.showwarning(title, message, parent=self.root)
-        finally:
-            if hide_inventory and inventory.exists:
-                inventory.show(
-                    self.gacha.collection.counts(),
-                    self.gacha.collection.total_rolls,
-                )
+        messagebox.showwarning(title, message, parent=self.root)
 
     def _save_now(self) -> None:
         self.store.save(self.gacha.snapshot())
@@ -381,8 +313,7 @@ class GachaApp:
 
     def close(self) -> None:
         self._cancel_animation_timer()
-        self._inventory.close()
-        self._inventory_hidden_with_main = False
+        self._drawer.close()
         self._autosaver.flush()
         try:
             self.root.destroy()
@@ -391,7 +322,7 @@ class GachaApp:
 
     # -- крутка и анимация -----------------------------------------------
     def roll(self) -> None:
-        if self._animation_running:
+        if self._animation_running or self._drawer.visible:
             return
 
         species = self.gacha.pull()
@@ -440,7 +371,6 @@ class GachaApp:
         self._show_result_text(species)
         self._show_reaction(RARITY_REACTIONS[species.rarity])
         self._render_collection()
-        self._refresh_inventory()
         self._set_buttons_enabled(True)
 
 
