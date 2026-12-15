@@ -109,6 +109,25 @@ def work_area_for_window(window: tk.Misc) -> tuple[int, int, int, int]:
     return (0, 0, window.winfo_screenwidth(), window.winfo_screenheight())
 
 
+def window_outer_rect(window: tk.Misc) -> tuple[int, int, int, int]:
+    """Внешние границы окна с системной рамкой (WinAPI, с запасным вариантом)."""
+    if sys.platform == "win32":
+        try:
+            user32 = _get_user32()
+            user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+            user32.GetWindowRect.restype = wintypes.BOOL
+            frame = window.wm_frame()
+            hwnd = int(frame, 16) if frame else window.winfo_id()
+            rect = wintypes.RECT()
+            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+                return (rect.left, rect.top, rect.right, rect.bottom)
+        except Exception:
+            pass
+    x = window.winfo_rootx()
+    y = window.winfo_rooty()
+    return (x, y, x + window.winfo_width(), y + window.winfo_height())
+
+
 def _round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
                 radius: float, **kwargs) -> int:
     points = [
@@ -274,30 +293,43 @@ class InventoryWindow:
                 fill=BLUE if caught else LOCKED_TEXT,
             )
 
+    def outer_size(self) -> tuple[int, int]:
+        """Внешний размер окна с рамкой: клиент 520×460 плюс поля рамки главного окна."""
+        extra_w = 0
+        extra_h = 0
+        try:
+            client_w = self.master.winfo_width()
+            client_h = self.master.winfo_height()
+            if client_w > 1 and client_h > 1:
+                outer = window_outer_rect(self.master)
+                extra_w = max(0, (outer[2] - outer[0]) - client_w)
+                extra_h = max(0, (outer[3] - outer[1]) - client_h)
+        except (tk.TclError, OSError):
+            pass
+        return (INVENTORY_WIDTH + extra_w, INVENTORY_HEIGHT + extra_h)
+
     def reposition(self, main_rect, work_area) -> None:
         if not self.exists:
             return
-        x, y = inventory_position(
-            main_rect, (INVENTORY_WIDTH, INVENTORY_HEIGHT), work_area,
-        )
+        x, y = inventory_position(main_rect, self.outer_size(), work_area)
         self._window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+{x}+{y}")
 
     def open(self, counts: Mapping[str, int], total_rolls: int,
              main_rect, work_area) -> None:
-        """Открыть, показать скрытое или поднять уже видимое окно."""
-        was_visible = self.visible
+        """Открыть новое окно сбоку от главного или показать существующее."""
         if not self.exists:
             self._create()
-        assert self._window is not None
-        self.update(counts, total_rolls)
-        if not was_visible:
+            assert self._window is not None
+            self.update(counts, total_rolls)
             self.reposition(main_rect, work_area)
             self._window.deiconify()
-        self._window.lift()
-        try:
-            self._window.focus_force()
-        except tk.TclError:
-            pass
+            self._window.lift()
+            try:
+                self._window.focus_force()
+            except tk.TclError:
+                pass
+            return
+        self.show(counts, total_rolls)
 
     def show(self, counts: Mapping[str, int], total_rolls: int) -> None:
         """Показать существующее скрытое окно, сохранив его позицию."""

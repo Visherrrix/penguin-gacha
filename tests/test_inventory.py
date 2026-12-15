@@ -27,6 +27,7 @@ from penguin_gacha.inventory import (
     MUTED,
     InventoryWindow,
     inventory_position,
+    window_outer_rect,
     work_area_for_window,
 )
 
@@ -306,8 +307,42 @@ class InventoryWindowTests(unittest.TestCase):
         low_main = (300, 650, 1100, 1210)
         self.inventory.reposition(low_main, self.work_area)
         self.root.update()
+        low_x, low_y = inventory_position(
+            low_main, self.inventory.outer_size(), self.work_area,
+        )
         self.assertTrue(window.geometry().startswith(
-            f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+1108+580"), msg=window.geometry())
+            f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+{low_x}+{low_y}"),
+            msg=window.geometry())
+
+    def test_open_after_minimize_keeps_manual_position(self):
+        self._open()
+        window = self.inventory.window
+        window.geometry(f"{INVENTORY_WIDTH}x{INVENTORY_HEIGHT}+40+50")
+        self.root.update()
+
+        self.inventory.minimize_button.invoke()
+        self.root.update()
+        self.inventory.open(zero_counts(), 0, (500, 200, 1300, 760), self.work_area)
+        hide_window(window)
+        self.root.update()
+
+        self.assertIs(self.inventory.window, window)
+        self.assertTrue(self.inventory.visible)
+        self.assertTrue(window.geometry().endswith("+40+50"), msg=window.geometry())
+
+    def test_reposition_places_outer_windows_with_gap_and_aligned_top(self):
+        self._open(main_rect=(100, 100, 900, 660), work_area=(0, 0, 1920, 1040))
+        window = self.inventory.window
+        main_outer = (100, 100, 900, 660)
+        inv_outer = window_outer_rect(window)
+        expected_x, expected_y = inventory_position(
+            main_outer, self.inventory.outer_size(), (0, 0, 1920, 1040),
+        )
+        self.assertEqual(inv_outer[:2], (expected_x, expected_y))
+        self.assertEqual(inv_outer[0], main_outer[2] + 8)
+        self.assertEqual(inv_outer[1], main_outer[1])
+        self.assertLessEqual(inv_outer[2], 1920)
+        self.assertLessEqual(inv_outer[3], 1040)
 
     def test_show_restores_hidden_window_preserving_manual_position(self):
         self._open()

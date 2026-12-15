@@ -16,6 +16,7 @@ from .gacha import (
 )
 from .inventory import (
     InventoryWindow,
+    window_outer_rect,
     work_area_for_window,
 )
 from .storage import (
@@ -295,15 +296,7 @@ class GachaApp:
             )
 
     def _main_rect(self) -> tuple[int, int, int, int]:
-        x = self.root.winfo_rootx()
-        y = self.root.winfo_rooty()
-        width = self.root.winfo_width()
-        height = self.root.winfo_height()
-        if width <= 1:
-            width = WINDOW_W
-        if height <= 1:
-            height = WINDOW_H
-        return (x, y, x + width, y + height)
+        return window_outer_rect(self.root)
 
     def open_inventory(self) -> None:
         if self._animation_running:

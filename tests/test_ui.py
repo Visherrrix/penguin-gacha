@@ -445,6 +445,39 @@ class UiTests(unittest.TestCase):
         app = self._make_app(0.0)
         self.assertEqual(app._autosaver._interval, 3.0)
 
+    def test_close_inventory_during_animation_is_safe(self):
+        app = self._make_app(0.97, animate=True, animation_ms=40, frame_ms=10)
+        app.inventory_button.invoke()
+        inventory = app._inventory
+        self.assertTrue(inventory.exists)
+
+        app.roll_button.invoke()
+        self.assertEqual(str(app.roll_button.cget("state")), "disabled")
+        inventory.close_button.invoke()
+        self.assertFalse(inventory.exists)
+
+        self._wait_until_normal(app)
+        self.assertEqual(self._text(app.canvas, "total_rolls"), "Всего круток: 1")
+        self.assertEqual(self._text(app.canvas, "reaction"), "Золотая рыбка! Удача!")
+        self.assertFalse(inventory.exists)
+
+    def test_minimized_inventory_updates_after_animation_and_restore(self):
+        app = self._make_app(0.0, animate=True, animation_ms=40, frame_ms=10)
+        app.inventory_button.invoke()
+        inventory = app._inventory
+        inventory.minimize_button.invoke()
+
+        app.roll_button.invoke()
+        self._wait_until_normal(app)
+
+        app.inventory_button.invoke()
+        self.root.update_idletasks()
+        self.assertTrue(inventory.exists)
+        self.assertEqual(self._text(inventory.canvas, "inventory_total"), "Всего круток: 1")
+        self.assertEqual(self._text(inventory.canvas, "count_capelin"), "×1")
+        self.assertEqual(inventory.canvas.itemcget("thumb_capelin", "image"),
+                         str(self.art.fish_small["capelin"]))
+
     def test_close_without_changes_creates_no_save(self):
         app = self._make_app(0.0)
         app.close()
@@ -635,7 +668,7 @@ class MappedUiTests(unittest.TestCase):
         self.root.update_idletasks()
 
         expected_x, expected_y = inventory_position(
-            app._main_rect(), (INVENTORY_WIDTH, INVENTORY_HEIGHT),
+            app._main_rect(), app._inventory.outer_size(),
             work_area_for_window(self.root),
         )
         self.assertEqual(self._text("count_capelin"), "×0")
@@ -644,6 +677,22 @@ class MappedUiTests(unittest.TestCase):
             geometry.endswith(f"+{expected_x}+{expected_y}"),
             msg=f"{geometry}, expected +{expected_x}+{expected_y}",
         )
+
+    def test_inventory_outer_frame_is_8px_right_and_top_aligned_to_main(self):
+        from penguin_gacha.inventory import window_outer_rect
+
+        app = self.app
+        window = self._open_inventory()
+        main_outer = window_outer_rect(self.root)
+        inv_outer = window_outer_rect(window)
+        expected_x, expected_y = inventory_position(
+            main_outer, app._inventory.outer_size(),
+            work_area_for_window(self.root),
+        )
+        self.assertEqual(inv_outer[:2], (expected_x, expected_y))
+        if expected_x == main_outer[2] + 8:
+            self.assertEqual(inv_outer[0], main_outer[2] + 8)
+            self.assertEqual(inv_outer[1], main_outer[1])
 
     def test_main_unmap_hides_inventory_and_map_restores(self):
         app = self.app
